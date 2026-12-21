@@ -53,6 +53,8 @@ public class WifiDebugInfo {
     private volatile String ip;
     private volatile Set<String> localIps = Collections.emptySet();
     private volatile int port;
+    private volatile int legacyPort;
+    private volatile boolean legacyChecking;
     private volatile boolean running;
 
     private String lastIp;
@@ -176,7 +178,17 @@ public class WifiDebugInfo {
     }
 
     public int getPort() {
-        return port;
+        return port > 0 ? port : legacyPort;
+    }
+
+    /** Порт найден в старом режиме adbd (adb tcpip 5555), без mDNS-службы отладки по Wi-Fi. */
+    public boolean isLegacyMode() {
+        return port <= 0 && legacyPort > 0;
+    }
+
+    /** Запомнить включённый старый режим, чтобы карточка сразу показала IP:5555. */
+    public void markLegacyPort(int p) {
+        legacyPort = p > 0 ? p : 0;
     }
 
     public boolean isWifiDebugEnabled() {
@@ -202,11 +214,18 @@ public class WifiDebugInfo {
         lastIp = newIp;
         lastWifiDebugEnabled = Boolean.valueOf(wd);
 
-        if (changed || !wd) {
+        if (changed) {
             synchronized (lock) {
                 validPorts.clear();
                 resolving.clear();
                 retryAfter.clear();
+            }
+            port = 0;
+            legacyPort = 0;
+        }
+        if (!wd) {
+            synchronized (lock) {
+                validPorts.clear();
             }
             port = 0;
         }
@@ -214,8 +233,23 @@ public class WifiDebugInfo {
             stopDiscovery();
             startDiscovery();
         }
-        if (!wd) {
-            port = 0;
+
+        // Старые телефоны без «Отладки по Wi-Fi»: после adb tcpip 5555 adbd слушает
+        // обычный TCP-порт 5555. Проверяем его, если mDNS-порт не найден.
+        if (newIp == null) {
+            legacyPort = 0;
+        } else if (port <= 0 && legacyPort == 0 && !legacyChecking) {
+            legacyChecking = true;
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (running && isLocalPortOpen(5555)) legacyPort = 5555;
+                    } finally {
+                        legacyChecking = false;
+                    }
+                }
+            });
         }
     }
 
@@ -355,7 +389,7 @@ public class WifiDebugInfo {
         return host;
     }
 
-    private static boolean isLocalPortOpen(int p) {
+    public static boolean isLocalPortOpen(int p) {
         if (p <= 0 || p > 65535) return false;
         try {
             Socket s = new Socket();

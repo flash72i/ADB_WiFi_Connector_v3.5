@@ -1,6 +1,7 @@
 package com.officialdad.androidcam;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -14,6 +15,8 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.InputStream;
 
 /**
  * Launcher-экран «ADB Wi-Fi Коннектор».
@@ -34,6 +37,9 @@ public class MainActivity extends Activity {
     private WifiDebugInfo debugInfo;
     private TextView tvAddr;
     private TextView tvStatus;
+    private View btnLegacy;
+    private TextView tvLegacy;
+    private boolean legacyBusy = false;
     private long wdEnabledSince = 0;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -53,6 +59,8 @@ public class MainActivity extends Activity {
 
         tvAddr = (TextView) findViewById(R.id.tv_addr);
         tvStatus = (TextView) findViewById(R.id.tv_status);
+        btnLegacy = findViewById(R.id.btn_legacy);
+        tvLegacy = (TextView) findViewById(R.id.tv_legacy);
         debugInfo = new WifiDebugInfo(this);
 
         View cardInfo = findViewById(R.id.card_info);
@@ -81,6 +89,15 @@ public class MainActivity extends Activity {
                 @Override
                 public void onClick(View v) {
                     openWifiDebugging();
+                }
+            });
+        }
+
+        if (btnLegacy != null) {
+            btnLegacy.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startLegacyAdbEnable();
                 }
             });
         }
@@ -116,7 +133,7 @@ public class MainActivity extends Activity {
         if (debugInfo == null || tvAddr == null || tvStatus == null) return;
         String ip = debugInfo.getIp();
         boolean wdEnabled = debugInfo.isWifiDebugEnabled();
-        int port = wdEnabled ? debugInfo.getPort() : 0;
+        int port = debugInfo.getPort();
 
         if (ip == null || ip.length() == 0) {
             tvAddr.setText(R.string.info_no_wifi);
@@ -126,13 +143,17 @@ public class MainActivity extends Activity {
                 tvStatus.setText(R.string.info_status_disabled);
             }
             wdEnabledSince = 0;
+        } else if (port > 0) {
+            tvAddr.setText(ip + ":" + port);
+            if (debugInfo.isLegacyMode()) {
+                tvStatus.setText(getString(R.string.info_legacy_found, port));
+            } else {
+                tvStatus.setText(getString(R.string.info_port_found, port));
+            }
+            wdEnabledSince = 0;
         } else if (!wdEnabled) {
             tvAddr.setText(ip);
             tvStatus.setText(R.string.info_status_disabled);
-            wdEnabledSince = 0;
-        } else if (port > 0) {
-            tvAddr.setText(ip + ":" + port);
-            tvStatus.setText(getString(R.string.info_port_found, port));
             wdEnabledSince = 0;
         } else {
             tvAddr.setText(ip);
@@ -153,8 +174,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, R.string.info_nothing_to_copy, Toast.LENGTH_SHORT).show();
             return;
         }
-        boolean wdEnabled = debugInfo.isWifiDebugEnabled();
-        int port = wdEnabled ? debugInfo.getPort() : 0;
+        int port = debugInfo.getPort();
         String text = port > 0 ? ip + ":" + port : ip;
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -256,6 +276,121 @@ public class MainActivity extends Activity {
             return true;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * Сетевой ADB без «Отладки по Wi-Fi»: старые Android (<11) и телефоны в простом
+     * режиме adbd слушают порт 5555 после «adb tcpip 5555», который включается с ПК
+     * по USB. С телефона тот же порт можно включить только при root-доступе.
+     */
+    private void startLegacyAdbEnable() {
+        if (legacyBusy) return;
+        if (debugInfo != null && debugInfo.isLegacyMode()) {
+            showLegacyResult("ok");
+            return;
+        }
+        String ip = debugInfo != null ? debugInfo.getIp() : null;
+        if (ip == null || ip.length() == 0) {
+            Toast.makeText(this, R.string.info_no_wifi, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        legacyBusy = true;
+        if (btnLegacy != null) btnLegacy.setEnabled(false);
+        if (tvLegacy != null) tvLegacy.setText(R.string.legacy_checking_root);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String result = tryRootTcpip5555();
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        legacyBusy = false;
+                        if (btnLegacy != null) btnLegacy.setEnabled(true);
+                        showLegacyResult(result);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Возвращает "ok", "noroot" или "error". */
+    private String tryRootTcpip5555() {
+        if (WifiDebugInfo.isLocalPortOpen(5555)) {
+            if (debugInfo != null) debugInfo.markLegacyPort(5555);
+            return "ok";
+        }
+        Process p = null;
+        try {
+            final Process proc = Runtime.getRuntime().exec(new String[]{
+                    "su", "-c", "id; setprop service.adb.tcp.port 5555; stop adbd; start adbd"});
+            p = proc;
+            Thread killer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(15000);
+                        proc.destroy();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            killer.setDaemon(true);
+            killer.start();
+            String out = readStream(proc.getInputStream());
+            proc.waitFor();
+            killer.interrupt();
+            if (out == null || !out.contains("uid=0")) return "noroot";
+            for (int i = 0; i < 20; i++) {
+                if (WifiDebugInfo.isLocalPortOpen(5555)) {
+                    if (debugInfo != null) debugInfo.markLegacyPort(5555);
+                    return "ok";
+                }
+                try { Thread.sleep(250); } catch (InterruptedException e) { break; }
+            }
+            return "error";
+        } catch (Throwable t) {
+            return p == null ? "noroot" : "error";
+        } finally {
+            if (p != null) {
+                try { p.destroy(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static String readStream(InputStream in) {
+        if (in == null) return "";
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[512];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void showLegacyResult(String result) {
+        if ("ok".equals(result)) {
+            if (tvLegacy != null) tvLegacy.setText(R.string.legacy_done);
+            String ip = debugInfo != null ? debugInfo.getIp() : null;
+            Toast.makeText(this, getString(R.string.legacy_ok_toast, ip == null ? "IP телефона" : ip), Toast.LENGTH_LONG).show();
+            updateDebugInfoUi();
+        } else if ("noroot".equals(result)) {
+            if (tvLegacy != null) tvLegacy.setText(R.string.legacy_caption);
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.legacy_no_root_title)
+                    .setMessage(getString(R.string.legacy_no_root_msg) + "\n\n" + getString(R.string.legacy_howto))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+        } else {
+            if (tvLegacy != null) tvLegacy.setText(R.string.legacy_caption);
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.legacy_fail_title)
+                    .setMessage(getString(R.string.legacy_fail_msg) + "\n\n" + getString(R.string.legacy_howto))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
         }
     }
 }

@@ -13,6 +13,17 @@
     <string name="info_status_no_wifi_port">Подключитесь к Wi-Fi, чтобы увидеть IP-адрес и порт</string>
     <string name="info_status_not_found">Порт не найден — откройте «Отладка по Wi-Fi»</string>
     <string name="info_port_found">Порт отладки по Wi-Fi: %1$d</string>
+    <string name="info_legacy_found">Wi-Fi ADB включён · порт %1$d</string>
+    <string name="btn_legacy">Включить Wi-Fi ADB (порт 5555)</string>
+    <string name="legacy_caption">Порт 5555. С root включается здесь; без root — один раз с ПК по USB командой adb tcpip 5555</string>
+    <string name="legacy_checking_root">Проверяю root-доступ и включаю порт 5555… Если появится запрос root — подтвердите его на экране телефона</string>
+    <string name="legacy_done">Wi-Fi ADB включён: порт 5555</string>
+    <string name="legacy_ok_toast">Wi-Fi ADB включён. Адрес: %1$s:5555</string>
+    <string name="legacy_no_root_title">Wi-Fi ADB без root</string>
+    <string name="legacy_no_root_msg">На этом телефоне нет root-доступа (или он не выдан), поэтому мобильное приложение не может само включить ADB по Wi-Fi: Android разрешает это только системным службам и root. В приложении ADB WiFi на вкладке No Root переключатель тоже ничего не включает, а только показывает эту инструкцию.\n\nВключите Wi-Fi ADB один раз с компьютера по USB:</string>
+    <string name="legacy_fail_title">Wi-Fi ADB не включился</string>
+    <string name="legacy_fail_msg">Команда выполнена, но порт 5555 не открылся. Проверьте, что Wi-Fi включён, и попробуйте ещё раз — или включите с компьютера по USB:</string>
+    <string name="legacy_howto">1. Подключите телефон к компьютеру по USB и включите «Отладка по USB» в параметрах разработчика (подтвердите запрос на телефоне).\n2. На компьютере в командной строке (CMD/Terminal) выполните: adb tcpip 5555\n3. Отключите USB-кабель. Телефон будет доступен по адресу IP:5555 — введите его в программе на компьютере.</string>
     <string name="info_tap_to_copy">Нажмите, чтобы скопировать адрес</string>
     <string name="info_copied">Скопировано: %1$s</string>
     <string name="info_copied_ip">Скопирован IP: %1$s</string>
