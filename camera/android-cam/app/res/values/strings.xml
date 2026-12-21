@@ -3,6 +3,20 @@
     <string name="app_name">ADB Wi-Fi Коннектор</string>
     <string name="main_subtitle">Отладка Android по USB и Wi-Fi</string>
     <string name="btn_add">Открыть параметры разработчика</string>
-    <string name="main_hint">Откроет экран «Для разработчиков»: здесь есть отладка по USB и по Wi-Fi</string>
+    <string name="main_hint">Общий экран «Для разработчиков»: отладка по USB и по Wi-Fi</string>
+    <string name="btn_wifi">Открыть «Отладка по Wi-Fi»</string>
+    <string name="wifi_hint">Сразу экран с портом, IP-адресом и подключением по QR-коду</string>
+    <string name="info_title">IP-адрес и порт для подключения</string>
+    <string name="info_no_wifi">Wi-Fi не подключён</string>
+    <string name="info_status_checking">Определяю порт отладки по Wi-Fi…</string>
+    <string name="info_status_disabled">Отладка по Wi-Fi выключена</string>
+    <string name="info_status_no_wifi_port">Подключитесь к Wi-Fi, чтобы увидеть IP-адрес и порт</string>
+    <string name="info_status_not_found">Порт не найден — откройте «Отладка по Wi-Fi»</string>
+    <string name="info_port_found">Порт отладки по Wi-Fi: %1$d</string>
+    <string name="info_tap_to_copy">Нажмите, чтобы скопировать адрес</string>
+    <string name="info_copied">Скопировано: %1$s</string>
+    <string name="info_copied_ip">Скопирован IP: %1$s</string>
+    <string name="info_nothing_to_copy">Сначала подключитесь к Wi-Fi</string>
+    <string name="wifi_fallback_toast">Не удалось открыть экран напрямую — откройте «Отладка по Wi-Fi» в параметрах разработчика</string>
     <string name="main_footer">ADB Wi-Fi Коннектор · версия 3.5</string>
 </resources>
