@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private View btnLegacy;
     private TextView tvLegacy;
     private boolean legacyBusy = false;
+    private boolean legacyOn = false;
     private long wdEnabledSince = 0;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -71,6 +72,7 @@ public class MainActivity extends Activity {
                     copyAddress();
                 }
             });
+            cardInfo.requestFocus();
         }
 
         View btnAdd = findViewById(R.id.btn_add);
@@ -97,7 +99,7 @@ public class MainActivity extends Activity {
             btnLegacy.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    startLegacyAdbEnable();
+                    onLegacyButtonClick();
                 }
             });
         }
@@ -134,6 +136,16 @@ public class MainActivity extends Activity {
         String ip = debugInfo.getIp();
         boolean wdEnabled = debugInfo.isWifiDebugEnabled();
         int port = debugInfo.getPort();
+
+        // Синхронизируем состояние legacy-переключателя с фактическим портом 5555.
+        if (debugInfo.isLegacyMode() && !legacyBusy) {
+            legacyOn = true;
+            setLegacyButtonText();
+        } else if (!debugInfo.isLegacyMode() && !legacyBusy && legacyOn) {
+            // Порт 5555 больше не активен (например, отключён с ПК) — возвращаем кнопку.
+            legacyOn = false;
+            setLegacyButtonText();
+        }
 
         if (ip == null || ip.length() == 0) {
             tvAddr.setText(R.string.info_no_wifi);
@@ -280,13 +292,46 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Сетевой ADB без «Отладки по Wi-Fi»: старые Android (<11) и телефоны в простом
-     * режиме adbd слушают порт 5555 после «adb tcpip 5555», который включается с ПК
-     * по USB. С телефона тот же порт можно включить только при root-доступе.
+     * Переключатель «Включить/Отключить» сетевого ADB (порт 5555) для старых телефонов
+     * без встроенной «Отладки по Wi-Fi». Для включения и выключения нужен root.
+     * Если порт уже активен — кнопка отключает; иначе — включает.
      */
+    private void onLegacyButtonClick() {
+        if (legacyBusy) return;
+        // Обновляем фактическое состояние по данным WifiDebugInfo (legacy-детект 5555).
+        if (debugInfo != null && debugInfo.isLegacyMode()) {
+            legacyOn = true;
+        }
+        if (legacyOn) {
+            startLegacyAdbDisable();
+        } else {
+            startLegacyAdbEnable();
+        }
+    }
+
+    private void setLegacyButtonText() {
+        if (btnLegacy == null) return;
+        TextView label = null;
+        if (btnLegacy instanceof android.widget.LinearLayout) {
+            android.widget.LinearLayout ll = (android.widget.LinearLayout) btnLegacy;
+            if (ll.getChildCount() > 0 && ll.getChildAt(0) instanceof TextView) {
+                label = (TextView) ll.getChildAt(0);
+            }
+        }
+        if (label == null) return;
+        if (legacyOn) {
+            label.setText(R.string.btn_legacy_off);
+        } else {
+            label.setText(R.string.btn_legacy);
+        }
+    }
+
+    /** Сетевой ADB без «Отладки по Wi-Fi»: телефоны в простом режиме adbd слушают порт 5555. */
     private void startLegacyAdbEnable() {
         if (legacyBusy) return;
         if (debugInfo != null && debugInfo.isLegacyMode()) {
+            legacyOn = true;
+            setLegacyButtonText();
             showLegacyResult("ok");
             return;
         }
@@ -307,11 +352,89 @@ public class MainActivity extends Activity {
                     public void run() {
                         legacyBusy = false;
                         if (btnLegacy != null) btnLegacy.setEnabled(true);
+                        if ("ok".equals(result)) {
+                            legacyOn = true;
+                            setLegacyButtonText();
+                        }
                         showLegacyResult(result);
                     }
                 });
             }
         }).start();
+    }
+
+    /** Отключение сетевого ADB (порт 5555) через root. */
+    private void startLegacyAdbDisable() {
+        if (legacyBusy) return;
+        legacyBusy = true;
+        if (btnLegacy != null) btnLegacy.setEnabled(false);
+        if (tvLegacy != null) tvLegacy.setText(R.string.legacy_checking_stop);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String result = tryRootTcpip0();
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        legacyBusy = false;
+                        if (btnLegacy != null) btnLegacy.setEnabled(true);
+                        if ("ok".equals(result)) {
+                            legacyOn = false;
+                            setLegacyButtonText();
+                            if (debugInfo != null) debugInfo.resetLegacyPort();
+                            if (tvLegacy != null) tvLegacy.setText(R.string.legacy_caption);
+                            Toast.makeText(MainActivity.this, R.string.legacy_off_toast, Toast.LENGTH_LONG).show();
+                            updateDebugInfoUi();
+                        } else {
+                            showLegacyResult(result);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /**
+     * Снимает root-командой сетевой adb: setprop service.adb.tcp.port 0; stop adbd; start adbd.
+     * Возвращает "ok", "noroot" или "error".
+     */
+    private String tryRootTcpip0() {
+        if (WifiDebugInfo.isLocalPortOpen(5555) == false) return "ok";
+        Process p = null;
+        try {
+            final Process proc = Runtime.getRuntime().exec(new String[]{
+                    "su", "-c", "setprop service.adb.tcp.port 0; stop adbd; start adbd"});
+            p = proc;
+            Thread killer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(15000);
+                        proc.destroy();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            killer.setDaemon(true);
+            killer.start();
+            String out = readStream(proc.getInputStream());
+            proc.waitFor();
+            killer.interrupt();
+            if (out == null || !out.contains("uid=0")) return "noroot";
+            for (int i = 0; i < 20; i++) {
+                if (!WifiDebugInfo.isLocalPortOpen(5555)) {
+                    return "ok";
+                }
+                try { Thread.sleep(250); } catch (InterruptedException e) { break; }
+            }
+            return "error";
+        } catch (Throwable t) {
+            return p == null ? "noroot" : "error";
+        } finally {
+            if (p != null) {
+                try { p.destroy(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     /** Возвращает "ok", "noroot" или "error". */

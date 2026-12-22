@@ -53,6 +53,8 @@
             android:background="@drawable/bg_card"
             android:clickable="true"
             android:focusable="true"
+            android:nextFocusDown="@+id/btn_add"
+            android:nextFocusUp="@+id/btn_add"
             android:orientation="vertical"
             android:paddingLeft="20dp"
             android:paddingRight="20dp"
@@ -107,6 +109,8 @@
             android:clickable="true"
             android:elevation="8dp"
             android:focusable="true"
+            android:nextFocusDown="@+id/btn_wifi"
+            android:nextFocusUp="@+id/card_info"
             android:gravity="center"
             android:orientation="horizontal"
             android:paddingLeft="20dp"
@@ -141,6 +145,8 @@
             android:background="@drawable/bg_button_secondary"
             android:clickable="true"
             android:focusable="true"
+            android:nextFocusDown="@+id/btn_legacy"
+            android:nextFocusUp="@+id/btn_add"
             android:gravity="center"
             android:orientation="horizontal"
             android:paddingLeft="20dp"
@@ -167,6 +173,16 @@
             android:textColor="#99FFFFFF"
             android:textSize="12sp" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:text="@string/wifi_detail_hint"
+            android:textColor="#B8FFFFFF"
+            android:textSize="12sp" />
+
         <LinearLayout
             android:id="@+id/btn_legacy"
             android:layout_width="match_parent"
@@ -175,6 +191,8 @@
             android:background="@drawable/bg_button_secondary"
             android:clickable="true"
             android:focusable="true"
+            android:nextFocusDown="@+id/card_info"
+            android:nextFocusUp="@+id/btn_wifi"
             android:gravity="center"
             android:orientation="horizontal"
             android:paddingLeft="16dp"

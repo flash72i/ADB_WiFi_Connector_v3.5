@@ -191,6 +191,14 @@ public class WifiDebugInfo {
         legacyPort = p > 0 ? p : 0;
     }
 
+    /** Сбросить legacy-порт (после отключения root-командой). */
+    public void resetLegacyPort() {
+        legacyPort = 0;
+        if (port <= 0) {
+            // если mDNS-порта нет — legacy-детект перезапустится сам через refreshState
+        }
+    }
+
     public boolean isWifiDebugEnabled() {
         try {
             return Settings.Global.getInt(appContext.getContentResolver(), "adb_wifi_enabled", 0) == 1;

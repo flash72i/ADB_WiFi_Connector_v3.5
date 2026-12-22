@@ -1178,11 +1178,6 @@ async function mtpFsRender() {
   });
   $('#fs-storage').textContent = 'USB MTP · только файловый обмен · ' + items.length + ' ' + plural(items.length, 'объект', 'объекта', 'объектов');
 }
-async function showMtpInline(device, force) {
-  // совместимость со старым вызовом: теперь MTP живёт в общем списке файлов
-  if (device) mtpInlineState.userPath = null;
-  await mtpFsRender();
-}
 async function mtpInlineLoad() {
   const box = $('#mtp-inline-list'), st = $('#mtp-inline-status');
   $('#mtp-inline-path').textContent = mtpInlinePathText();
@@ -2129,7 +2124,6 @@ let mirrorStallHandled = false, mirrorBlackRun = 0, mirrorGen = 0, mirrorStartSe
 // 2 — Annex-B + ПРОГРАММНОЕ декодирование (работает везде), и лишь потом — простой режим.
 let mirrorDecStage = 0, mirrorQueued = 0, mirrorFirstQueueAt = 0;
 let mirrorBounced = false;   // однократный перезапуск потока, если заголовок/кадры не приходят
-const SC4 = new Uint8Array([0, 0, 0, 1]);
 // вотчдог «данные идут, а кадров нет»: реальный кейс владельца — декодер сконфигурирован,
 // байты капают, но ни один кадр так и не выдан → вечный чёрный экран (F15)
 let mirrorLastChunkAt = 0, mirrorLastFrameAt = 0;
@@ -2777,7 +2771,7 @@ async function loadFsCatCounts(force) {
   if (isMtpSerial(activeSerial)) return;
   const s = currentSerial();
   if (!s) return;
-  const fresh = fsCatCountsSerial === s && fsCatCountsTs && Date.now() - fsCatCountsTs < 120000;
+  const fresh = fsCatCountsSerial === s && fsCatCountsTs && Object.keys(fsCatCounts).length > 0 && Date.now() - fsCatCountsTs < 120000;
   if (!force && fresh) return;
   if (fsCatCountsLoading && fsCatCountsSerial === s) return;
   fsCatCountsSerial = s;
@@ -3200,6 +3194,7 @@ async function fsRender(opts) {
   if (isMtpSerial(activeSerial)) { mtpFsRender(); return; }
   hideMtpInline();
   opts = opts || {};
+  loadFsCatCounts().catch(() => {}); // счётчики категорий на чипах (асинхронно, кэш 120 с)
   try { updateFsVolChipsActive(); } catch (e) {}
   const seq = ++fsSeq;
   // сбрасываем очереди миниатюр/иконок ПРОШЛОЙ папки — иначе догоняющие задачи
@@ -4498,7 +4493,6 @@ async function openFsProps(it) {
 /* тома устройства: чипы над списком файлов.
    emulated/self больше НЕ дублируются («зачем две кнопки Внутренняя память?»);
    внешние тома (OTG-флешки XXXX-XXXX) — со значком USB и кнопками обмена */
-const USB_ICON_SVG = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#4fc3f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="10" width="6" height="11" rx="1.5"/><path d="M10 10V6l2-3 2 3v4"/><rect x="10.6" y="3.4" width="1" height="1" fill="#4fc3f7" stroke="none"/><rect x="12.4" y="4.6" width="1" height="1" fill="#4fc3f7" stroke="none"/></svg>');
 const SD_ICON_SVG = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#66bb6a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 7v3M11.5 6v4M14 7v3"/></svg>');
 let usbPnpCache = { ts: 0, items: [] };
 async function getUsbPnp() {
@@ -5107,23 +5101,13 @@ const mp = {
   // «чёрный экран / запускаю и ничего»: граф WebAudio (createMediaElementSource) на части
   // машин молчит или подвешивает элемент. Эквалайзер теперь ВКЛЮЧАЕТСЯ КНОПКОЙ — тогда
   // звук идёт через аудио-движок; всё остальное время играет напрямую, всегда надёжно.
-eqOn: false, silT: 0, vol: 5, detached: false
+eqOn: false, vol: 5, detached: false
 };
 const MEDIA_VOL_DEFAULT = 5;
 try { mp.vol = mediaVolLoad(); } catch (e) {}
 try { mp.visIdx = Math.min(window.VISLIB.length - 1, Math.max(0, parseInt(localStorage.getItem('media.vis') || '0', 10) || 0)); } catch (e) {}
 try { mp.eqOn = localStorage.getItem('media.eq') === '1'; } catch (e) {}
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-const EQ_PRESETS = {
-  'Плоско': [0,0,0,0,0,0,0,0,0,0],
-  'Басы': [7,6,4,2,0,0,0,0,0,0],
-  'Вокал': [-2,-1,0,2,4,4,3,1,0,-1],
-  'Рок': [5,4,2,-1,-2,1,3,4,4,3],
-  'Поп': [-1,2,4,4,2,0,-1,-1,1,2],
-  'Джаз': [3,2,1,2,-1,-1,0,1,3,4],
-  'Классика': [4,3,2,0,-1,-1,0,2,3,4],
-  'Электро': [6,5,1,0,-2,2,1,2,5,6]
-};
 function mediaList() { return fsItems.filter(it => !it.dir && (VID_RE.test(it.name) || AUD_RE.test(it.name))); }
 function mpFmtTime(t) {
   if (!isFinite(t)) return '0:00';
@@ -5151,7 +5135,6 @@ function mpVolSet(v, save) { mediaVolSet(v, save); }
 function curMediaEl() { return mp.eqOn ? $('#media-el') : $('#media-el2'); }
 /* полная остановка плеера (крестик / закрытие диалога) — останавливает и музыку, и видео */
 function mpStop() {
-  clearTimeout(mp.silT);
   mp.wantPlay = false;
   try { $('#media-el').pause(); } catch (e) {}
   try { $('#media-el2').pause(); } catch (e) {}
@@ -5220,25 +5203,6 @@ function mpEnsureDirectAnalyser() {
     const srcNode = mpDirectCtx.createMediaStreamSource(st);
     srcNode.connect(mp.analyser2);
   } catch (e) { mp.analyser2 = null; }
-}
-function mpApplyEq(gains) {
-  if (!mp.filters.length) return;
-  mp.filters.forEach((b, i) => { b.gain.value = gains[i] || 0; const sl = document.querySelector('#eq-bands [data-band="' + i + '"]'); if (sl) { sl.value = gains[i] || 0; const v = sl.parentElement.querySelector('.eq-val'); if (v) v.textContent = (gains[i] > 0 ? '+' : '') + (gains[i] || 0) + ' дБ'; } });
-}
-function mpBuildEq() {
-  const box = $('#eq-bands');
-  box.innerHTML = EQ_FREQS.map((f, i) => `<div class="eq-band">
-      <span class="eq-val">0 дБ</span>
-      <input type="range" min="-12" max="12" step="1" value="0" data-band="${i}" data-tip="Полоса ${f >= 1000 ? (f/1000) + ' кГц' : f + ' Гц'}">
-      <span class="eq-freq">${f >= 1000 ? (f / 1000) + 'k' : f}</span>
-    </div>`).join('');
-  box.querySelectorAll('input[type=range]').forEach(sl => sl.oninput = () => {
-    if (mp.filters[+sl.dataset.band]) mp.filters[+sl.dataset.band].gain.value = +sl.value;
-    const v = sl.parentElement.querySelector('.eq-val');
-    if (v) v.textContent = (+sl.value > 0 ? '+' : '') + sl.value + ' дБ';
-  });
-  $('#eq-presets').innerHTML = Object.keys(EQ_PRESETS).map(p => `<button class="chip" data-eqp="${esc(p)}" style="padding:4px 10px;font-size:12px">${esc(p)}</button>`).join('');
-  $('#eq-presets').querySelectorAll('[data-eqp]').forEach(b => b.onclick = () => mpApplyEq(EQ_PRESETS[b.dataset.eqp]));
 }
 function mpVisLabel() {
   const name = (window.VISLIB[mp.visIdx] || {}).name || '';
@@ -5404,30 +5368,6 @@ async function mpLoad(full) {
     if (seq === mp.loadSeq) $('#media-now-sub').textContent = 'Не удалось запустить автоматически — нажмите ▶';
   }
 }
-// страховка остаётся ТОЛЬКО для режима эквалайзера: играет el, а спектр молчит —
-// честно предлагаем выключить EQ (прямое воспроизведение всегда надёжно)
-function mpSilenceWatch() {
-  clearTimeout(mp.silT);
-  mp.silT = setTimeout(() => {
-    const el = $('#media-el');
-    if (!mp.eqOn || !mp.analyser || el.paused || mp.isVideo) return;
-    try {
-      const n = mp.analyser.frequencyBinCount;
-      const fd = new Uint8Array(n);
-      mp.analyser.getByteFrequencyData(fd);
-      let sum = 0; for (let i = 0; i < n; i++) sum += fd[i];
-      if (sum === 0 && !el.muted && el.volume > 0 && !el.error) {
-        mp.eqOn = false;
-        try { localStorage.setItem('media.eq', '0'); } catch (e) {}
-        const eqBox = $('#media-eq');
-        if (eqBox) eqBox.classList.add('hidden');
-        try { el.pause(); } catch (e2) {}
-        if (mp.lastFull) mpLoad(mp.lastFull).catch(() => {});
-        snack('Звук через эквалайзер молчал — вернул прямое воспроизведение');
-      }
-    } catch (e) {}
-  }, 2500);
-}
 async function openMediaPlayer(full, startAt) {
   // плеер ВСЕГДА отдельное окно. Никакого «переключения» при перетаскивании:
   // файл сразу открывается в том же внешнем окне, которое можно двигать по экрану.
@@ -5499,41 +5439,6 @@ async function detachPlayer(cursorX, cursorY) {
   } else {
     snack('Не удалось открыть отдельное окно плеера');
   }
-}
-async function resumeDetached(st) {
-  mp.detached = false;
-  if (Array.isArray(st.list) && st.list.length) {
-    mp.list = st.list.map(p => ({ name: String(p).split('/').pop(), path: String(p) }));
-    mp.idx = Math.max(0, Math.min(mp.list.length - 1, Number(st.idx) || 0));
-  }
-  openDlg('dlg-media');
-  if (Number.isFinite(+st.vol)) { try { mpVolSet(+st.vol, true); } catch (e) {} }
-  if (st.fit) {
-    try { localStorage.setItem('media.fit', st.fit); } catch (e) {}
-    const dlgBox = $('#dlg-media .media-dlg');
-    ['contain', 'cover', 'fill'].forEach(m => dlgBox.classList.toggle('fit-' + m, m === st.fit));
-    ['#media-el', '#media-el2'].forEach(sel => { const x = $(sel); if (x) { x.style.objectFit = st.fit; x.style.objectPosition = 'center'; } });
-  }
-  if (Number.isFinite(+st.visIdx)) {
-    mp.visIdx = Math.max(0, Math.min(window.VISLIB.length - 1, +st.visIdx));
-    try { mpVisLabel(); } catch (e) {}
-  }
-  const dlgEl = $('#dlg-media .media-dlg');
-  if (dlgEl) { dlgEl.tabIndex = -1; try { dlgEl.focus({ preventScroll: true }); } catch (e) {} }
-  mpBuildEq();
-  $('#media-eq').classList.toggle('hidden', !mp.eqOn);
-  mpVisLabel();
-  if (!mp.raf) mp.raf = requestAnimationFrame(mpDraw);
-  await mpLoad(st.path);
-  const m = curMediaEl();
-  if (!m) return;
-  const at = Number(st.time) || 0;
-  const apply = () => {
-    try { m.currentTime = at; } catch (e) {}
-    if (st.playing) { const pr = m.play(); if (pr && pr.catch) pr.catch(() => {}); }
-  };
-  if (m.readyState >= 1) apply();
-  else m.addEventListener('loadedmetadata', apply, { once: true });
 }
 function mpNav(d) {
   if (!mp.list.length) return;
@@ -5785,7 +5690,7 @@ $('#btn-fs-up').onclick = () => {
   if (isMtpSerial(activeSerial)) { if (mtpInlineState.path.length) { const parent = '/' + mtpInlineState.path.slice(0, -1).join('/'); mtpNavigate(parent || '/'); } return; }
   const p = fsDir.replace(/\/+$/, '').split('/'); p.pop(); fsNavigate(p.join('/') || '/');
 };
-$('#btn-fs-refresh').onclick = () => { if (isMtpSerial(activeSerial)) return mtpFsRender(); fsCatCache = {}; fsCatCounts = {}; renderFsQuick(); fsRender(); renderFsVolumes(); };
+$('#btn-fs-refresh').onclick = () => { if (isMtpSerial(activeSerial)) return mtpFsRender(); fsCatCache = {}; fsCatCounts = {}; renderFsQuick(); fsRender(); renderFsVolumes(); loadFsCatCounts(true); };
 {
   const fsSortEl = $('#fs-sort');
   if (fsSortEl) {
@@ -6124,279 +6029,6 @@ let appsData = null, appsTab = 'all', appsSort = 'name';
 let appsMetaMap = {};   // { pkg: {size, mtime} } для сортировки по размеру/дате
 let installTimes = {};  // { pkg: ms } реальные даты установки (firstInstallTime)
 let appLabels = {};   // { pkg: человеческое имя } — из кэша main + извлечение из APK (F11)
-const DEBLOAT = [
-  { p: 'com.facebook.katana', safe: true, name: 'Facebook', desc: 'Соцсеть Meta; часто предустановлена, нужна только для входа в Facebook.' },
-  { p: 'com.facebook.orca', safe: true, name: 'Messenger', desc: 'Мессенджер Facebook; можно отключить, если не пользуетесь.' },
-  { p: 'com.instagram.android', safe: true, name: 'Instagram', desc: 'Соцсеть Meta; встречается как предустановка на некоторых прошивках.' },
-  { p: 'com.twitter.android', safe: true, name: 'X (Twitter)', desc: 'Соцсеть X/Twitter; как системное приложение обычно не нужна.' },
-  { p: 'com.tiktok', safe: true, name: 'TikTok', desc: 'Клиент TikTok. Если приложение установлено вами, это сторонний пакет — его можно удалить.' },
-  { p: 'com.zhiliaoapp.musically', safe: true, name: 'TikTok', desc: 'Клиент TikTok. Если приложение установлено вами, это сторонний пакет — его можно удалить.' },
-  { p: 'com.zhiliaoapp.musically.go', safe: true, name: 'TikTok Lite', desc: 'Облегчённый клиент TikTok. Стороннее приложение, если установлено вами.' },
-  { p: 'com.booking', safe: true, name: 'Booking.com', desc: 'Сервис бронирования отелей; обычно не нужен постоянно.' },
-  { p: 'com.linkedin.android', safe: true, name: 'LinkedIn', desc: 'Профессиональная соцсеть; можно отключить.' },
-  { p: 'com.microsoft.skydrive', safe: true, name: 'OneDrive', desc: 'Облако Microsoft для синхронизации файлов.' },
-  { p: 'com.skype.raider', safe: true, name: 'Skype', desc: 'Мессенджер Microsoft; заменяется другими программами.' },
-  { p: 'com.microsoft.office.officehub', safe: true, name: 'Microsoft Office', desc: 'Пакет Office; нужен, если редактируете документы на телефоне.' },
-  { p: 'com.samsung.android.bixby.vision', safe: true, name: 'Bixby Vision', desc: 'Визуальный помощник Samsung; на других прошивках не встречается.' },
-  { p: 'com.samsung.android.bixby.wakeup', safe: true, name: 'Bixby Wakeup', desc: 'Голосовой помощник Samsung; можно отключить.' },
-  { p: 'com.samsung.android.aremoji', safe: true, name: 'AR Emoji', desc: 'AR-аватары Samsung; нужны только для этой функции.' },
-  { p: 'com.amazon.avod.thirdpartyclient', safe: true, name: 'Amazon Prime Video', desc: 'Видеосервис Amazon; предустановка на некоторых устройствах.' },
-  { p: 'com.google.android.youtube', safe: false, name: 'YouTube', desc: 'Клиент YouTube; отключение убирает предустановленное приложение.' },
-  { p: 'com.google.android.apps.maps', safe: false, name: 'Google Карты', desc: 'Карты и навигация Google; можно заменить другим навигатором.' },
-  { p: 'com.android.chrome', safe: false, name: 'Chrome', desc: 'Браузер Google; можно заменить другим браузером.' },
-  { p: 'com.google.ar.core', safe: false, name: 'ARCore', desc: 'Служба дополненной реальности Google; нужна только AR-приложениям.' },
-  { p: 'com.google.android.apps.photos', safe: false, name: 'Google Фото', desc: 'Галерея и облачная синхронизация Google; без неё снимки останутся в других галереях.' },
-  { p: 'com.google.android.gm', safe: false, name: 'Gmail', desc: 'Почтовый клиент Google; нужен для почты и аккаунта.' },
-  { p: 'com.google.android.apps.docs', safe: false, name: 'Google Диск', desc: 'Облачное хранилище Google; отключение остановит синхронизацию.' },
-  { p: 'com.google.android.apps.docs.editors.docs', safe: false, name: 'Google Документы', desc: 'Редактор документов Google.' },
-  { p: 'com.google.android.apps.docs.editors.sheets', safe: false, name: 'Google Таблицы', desc: 'Редактор таблиц Google.' },
-  { p: 'com.google.android.apps.docs.editors.slides', safe: false, name: 'Google Презентации', desc: 'Редактор презентаций Google.' },
-  { p: 'com.google.android.music', safe: true, name: 'Google Play Музыка', desc: 'Устаревший музыкальный сервис Google.' },
-  { p: 'com.google.android.videos', safe: true, name: 'Google Play Видео', desc: 'Устаревший видеосервис Google.' },
-  { p: 'com.google.android.apps.tachyon', safe: false, name: 'Google Meet', desc: 'Видеозвонки Google Duo/Meet.' },
-  { p: 'com.google.android.projection.gearhead', safe: false, name: 'Android Auto', desc: 'Проекция интерфейса в автомобиль; нужна только для Android Auto.' },
-  { p: 'com.google.android.apps.bard', safe: false, name: 'Google Gemini', desc: 'ИИ-помощник Google; можно отключить, если не пользуетесь.' },
-  { p: 'com.huawei.browser', safe: true, name: 'Браузер Huawei', desc: 'Штатный браузер Huawei; можно заменить Яндексом или Chrome.' },
-  { p: 'com.huawei.appmarket', safe: false, name: 'AppGallery', desc: 'Магазин приложений Huawei; отключение остановит обновления.' },
-  { p: 'com.huawei.himovie.overseas', safe: true, name: 'Huawei Video', desc: 'Онлайн-кинотеатр Huawei.' },
-  { p: 'com.huawei.health', safe: true, name: 'Huawei Health', desc: 'Здоровье и трекеры Huawei; нужен только для носимых устройств.' },
-  { p: 'com.huawei.magazine', safe: true, name: 'Huawei Today', desc: 'Лента новостей и рекомендаций Huawei.' },
-  { p: 'com.huawei.tips', safe: true, name: 'Подсказки Huawei', desc: 'Советы и обучающие карточки системы.' },
-  { p: 'com.huawei.phoneservice', safe: true, name: 'Поддержка Huawei', desc: 'Сервис поддержки и диагностики Huawei.' },
-  { p: 'com.huawei.android.totemweather', safe: true, name: 'Погода Huawei', desc: 'Штатное приложение погоды.' },
-  { p: 'com.huawei.search', safe: false, name: 'Поиск Huawei', desc: 'Системный поиск по телефону и интернету.' },
-  { p: 'com.huawei.intelligent', safe: true, name: 'HiBoard', desc: 'Умная лента и виджеты Huawei.' },
-  { p: 'com.huawei.gameassistant', safe: true, name: 'Игровой помощник', desc: 'Игровой режим и оптимизация Huawei.' },
-  { p: 'com.huawei.parentcontrol', safe: true, name: 'Родительский контроль', desc: 'Ограничения и контроль времени Huawei.' },
-  { p: 'com.huawei.videoeditor', safe: true, name: 'Видеоредактор Huawei', desc: 'Штатный редактор видео.' },
-  { p: 'com.huawei.honorclub.android', safe: true, name: 'Honor Club', desc: 'Клуб и новости Honor.' },
-  { p: 'com.huawei.compass', safe: true, name: 'Компас', desc: 'Штатный компас Huawei.' },
-  { p: 'com.huawei.android.FMRadio', safe: true, name: 'FM-радио', desc: 'Штатное FM-радио; нужно только для проводных наушников.' },
-  { p: 'com.huawei.hifolder', safe: true, name: 'HiFolder', desc: 'Сортировка и папки Huawei.' },
-  { p: 'com.huawei.airlink', safe: true, name: 'Airlink', desc: 'Беспроводная проекция экрана Huawei.' },
-  { p: 'com.huawei.android.airsharing', safe: true, name: 'AirSharing', desc: 'Обмен файлами и экраном с другими устройствами.' },
-  { p: 'com.huawei.hwvoipservice', safe: false, name: 'MeeTime', desc: 'Видеозвонки Huawei; отключайте, если не пользуетесь.' },
-  { p: 'com.huawei.localBackup', safe: true, name: 'Локальная копия', desc: 'Локальное резервное копирование Huawei.' },
-  { p: 'com.huawei.hicloud', safe: false, name: 'Облако Huawei', desc: 'Облачная синхронизация и резервные копии.' },
-  { p: 'com.huawei.android.karaoke', safe: true, name: 'Караоке Huawei', desc: 'Штатное караоке; обычно не нужно.' }
-];
-const DEBLOAT_CRITICAL = new Set([
-  'android', 'com.android.systemui', 'com.android.phone', 'com.android.settings',
-  'com.android.packageinstaller', 'com.google.android.packageinstaller',
-  'com.google.android.permissioncontroller', 'com.google.android.gms', 'com.google.android.gsf',
-  'com.android.providers.settings', 'com.android.shell',
-  'com.huawei.systemserver', 'com.huawei.securityserver', 'com.huawei.android.launcher',
-  'com.huawei.systemmanager', 'com.huawei.hwid', 'com.huawei.devicemanager',
-  'com.huawei.iaware', 'com.huawei.ims',
-  'com.miui.home', 'com.mi.android.globallauncher', 'com.google.android.apps.nexuslauncher',
-  'com.android.launcher3', 'com.sec.android.app.launcher', 'com.oppo.launcher',
-  'com.vivo.launcher', 'com.transsion.XOSLauncher'
-]);
-let debloatTab = 'recommended';
-let debloatQuery = '';
-let debloatIconToken = 0;
-let debloatRoles = null;
-let debloatRolesToken = 0;
-const DEBLOAT_ROLE_LABELS = {
-  home: 'лаунчер', ime: 'клавиатура', dialer: 'звонки', sms: 'SMS',
-  browser: 'браузер', assistant: 'помощник', accessibility: 'спец. возможности',
-  vpn: 'постоянный VPN'
-};
-const DEBLOAT_CRITICAL_ROLES = new Set(['home', 'ime', 'dialer', 'sms']);
-function debloatInfo(pkg) { return DEBLOAT.find(d => d.p === pkg) || null; }
-function debloatName(pkg) { const d = debloatInfo(pkg); return (d && d.name) || appDisplay(pkg); }
-function debloatVendor(pkg) {
-  if (/^com\.huawei\.|^com\.honor\./i.test(pkg)) return 'Huawei/Honor';
-  if (/^com\.google\./i.test(pkg)) return 'Google';
-  if (/^com\.android\./i.test(pkg)) return 'Android';
-  if (/^com\.miui\.|^com\.xiaomi\.|^com\.mi\./i.test(pkg)) return 'Xiaomi';
-  if (/^com\.samsung\.|^com\.sec\./i.test(pkg)) return 'Samsung';
-  if (/^com\.oneplus\.|^com\.oplus\.|^com\.coloros\./i.test(pkg)) return 'OPPO/OnePlus';
-  if (/^com\.vivo\.|^com\.bbk\./i.test(pkg)) return 'vivo';
-  if (/^com\.transsion\.|^com\.tecno\.|^com\.infinix\./i.test(pkg)) return 'Transsion';
-  return '';
-}
-function roleFirstPkg(s) {
-  const t = String(s || '').trim();
-  if (!t || /^(null|unknown|no activity found|error|exception)/i.test(t)) return '';
-  let m = t.match(/([a-zA-Z][\w.]*)\/[\w.$]+/);
-  if (m) return m[1];
-  m = t.match(/^\s*([a-zA-Z][\w.]*)\s*$/m);
-  return m ? m[1] : '';
-}
-function roleAllPkgs(s) {
-  const out = [];
-  for (const m of String(s || '').matchAll(/([a-zA-Z][\w.]*)\/[\w.$]+/g)) {
-    if (!out.includes(m[1])) out.push(m[1]);
-  }
-  if (!out.length) { const p = roleFirstPkg(s); if (p) out.push(p); }
-  return out;
-}
-async function loadDebloatRoles() {
-  const s = currentSerial();
-  if (!s || !window.api || !window.api.fsCmd) return;
-  const token = ++debloatRolesToken;
-  const ask = (args, ms = 7000) => {
-    let call;
-    try { call = window.api.fsCmd(s, args); } catch (e) { call = Promise.resolve({}); }
-    const timeout = new Promise(resolve => setTimeout(() => resolve({}), ms));
-    return Promise.race([call.catch(() => ({})), timeout]);
-  };
-  const [home, ime, dialer, sms, browser, browserRole, assistant, accessibility, vpn] = await Promise.all([
-    ask(['cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME']),
-    ask(['settings', 'get', 'secure', 'default_input_method']),
-    ask(['cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.DIAL', '-d', 'tel:12345']),
-    ask(['cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.SENDTO', '-d', 'sms:', '-c', 'android.intent.category.DEFAULT']),
-    ask(['cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.VIEW', '-d', 'https://example.com']),
-    ask(['cmd', 'role', 'get-role-holders', 'android.app.role.BROWSER']),
-    ask(['settings', 'get', 'secure', 'assistant']),
-    ask(['settings', 'get', 'secure', 'enabled_accessibility_services']),
-    ask(['settings', 'get', 'secure', 'always_on_vpn_app'])
-  ]);
-  if (token !== debloatRolesToken) return;
-  const text = x => ((x && x.stdout) || '') + '\n' + ((x && x.stderr) || '');
-  const browserRolePkg = roleFirstPkg(text(browserRole));
-  const browserResolved = roleFirstPkg(text(browser));
-  const browserPkg = browserRolePkg && browserRolePkg !== 'com.android.intentresolver'
-    ? browserRolePkg
-    : (browserResolved && browserResolved !== 'com.android.intentresolver' ? browserResolved : '');
-  debloatRoles = {
-    home: roleFirstPkg(text(home)) ? [roleFirstPkg(text(home))] : [],
-    ime: roleFirstPkg(text(ime)) ? [roleFirstPkg(text(ime))] : [],
-    dialer: roleFirstPkg(text(dialer)) ? [roleFirstPkg(text(dialer))] : [],
-    sms: roleFirstPkg(text(sms)) ? [roleFirstPkg(text(sms))] : [],
-    browser: browserPkg ? [browserPkg] : [],
-    assistant: roleFirstPkg(text(assistant)) ? [roleFirstPkg(text(assistant))] : [],
-    accessibility: roleAllPkgs(text(accessibility)),
-    vpn: roleFirstPkg(text(vpn)) ? [roleFirstPkg(text(vpn))] : []
-  };
-}
-function debloatRoleKeys(pkg) {
-  const r = debloatRoles || {};
-  return Object.keys(DEBLOAT_ROLE_LABELS).filter(k => Array.isArray(r[k]) && r[k].includes(pkg));
-}
-function debloatAssessment(pkg, isSystem, isUser) {
-  const info = debloatInfo(pkg);
-  const roleKeys = debloatRoleKeys(pkg);
-  const roles = roleKeys.map(k => DEBLOAT_ROLE_LABELS[k]);
-  const roleText = roles.join(', ');
-  const base = (info && info.desc) || '';
-  const vendor = debloatVendor(pkg);
-  if (isUser) {
-    if (roleKeys.some(k => DEBLOAT_CRITICAL_ROLES.has(k))) {
-      return { level: 'role', label: 'сначала смените роль', desc: (base ? base + ' ' : '') + 'Вы установили это приложение, но сейчас оно выполняет роль: ' + roleText + '. Сначала назначьте замену, иначе эта функция телефона перестанет работать.', disabled: true };
-    }
-    return { level: 'user', label: 'установлено вами — можно удалить', desc: (base ? base + ' ' : '') + 'Стороннее приложение, не входит в систему. Удаление обратимо: данные сохраняются.' + (roleText ? ' Сейчас выполняет роль: ' + roleText + '.' : ''), disabled: false };
-  }
-  if (DEBLOAT_CRITICAL.has(pkg)) {
-    return { level: 'core', label: 'системный каркас — не отключать', desc: (base ? base + ' ' : '') + 'Критичный системный компонент Android/прошивки. Его отключение может нарушить работу телефона.', disabled: true };
-  }
-  if (roleKeys.some(k => DEBLOAT_CRITICAL_ROLES.has(k))) {
-    return { level: 'role', label: 'сейчас: ' + roleText, desc: (base ? base + ' ' : '') + 'Системное приложение назначено Android на роль «' + roleText + '». Сначала назначьте замену в настройках, иначе телефон потеряет эту функцию.', disabled: true };
-  }
-  if (roleKeys.length) {
-    return { level: 'role-soft', label: 'используется: ' + roleText, desc: (base ? base + ' ' : '') + 'Сейчас выполняет роль «' + roleText + '». Отключение не сломает загрузку, но эта функция перестанет работать.', disabled: false };
-  }
-  if (info) {
-    if (info.safe) return { level: 'safe', label: 'можно отключить', desc: base || 'Системное приложение; отключение обратимо.', disabled: false };
-    return { level: 'caution', label: 'лучше не трогать', desc: (base ? base + ' ' : '') + 'Системное приложение с важной функцией; отключайте, только если понимаете последствия.', disabled: false };
-  }
-  return { level: 'system', label: 'системное, роль не определена', desc: (vendor ? 'Системный пакет ' + vendor + '. ' : 'Системный пакет. ') + 'Назначение автоматически не определено — лучше не трогать.', disabled: false };
-}
-function debloatRows() {
-  if (!appsData) return [];
-  const all = [...new Set([...(appsData.user || []), ...(appsData.system || [])])];
-  const system = new Set(appsData.system || []);
-  const user = new Set(appsData.user || []);
-  let rows = debloatTab === 'recommended'
-    ? DEBLOAT.filter(d => system.has(d.p)).map(d => d.p)
-    : all;
-  const q = debloatQuery.trim().toLowerCase();
-  if (q) rows = rows.filter(p => {
-    const a = debloatAssessment(p, system.has(p), user.has(p));
-    return (p + ' ' + debloatName(p) + ' ' + a.label + ' ' + a.desc).toLowerCase().includes(q);
-  });
-  return rows.sort((a, b) => debloatName(a).localeCompare(debloatName(b), 'ru'));
-}
-function renderDebloat() {
-  if (!appsData) return;
-  const rows = debloatRows();
-  const box = $('#debloat-list');
-  if (!box) return;
-  const system = new Set(appsData.system || []);
-  const user = new Set(appsData.user || []);
-  box.innerHTML = rows.length ? rows.map(p => {
-    const a = debloatAssessment(p, system.has(p), user.has(p));
-    const name = debloatName(p);
-    const size = appsMetaMap[p] && appsMetaMap[p].size ? fmtBytesLong(appsMetaMap[p].size) : '';
-    const badge = a.level === 'core' ? '<span class="st-chip st-off">' + esc(a.label) + '</span>'
-      : (a.level === 'safe' || a.level === 'user') ? '<span class="st-chip st-active">' + esc(a.label) + '</span>'
-        : (a.level === 'role' || a.level === 'role-soft' || a.level === 'caution') ? '<span class="st-chip" style="color:var(--warn)">' + esc(a.label) + '</span>'
-          : '<span class="st-chip">' + esc(a.label) + '</span>';
-    const id = p.replace(/[^a-z0-9]/gi, '_');
-    return `<label class="list-row" style="align-items:flex-start;gap:8px;${a.disabled ? 'opacity:.72' : ''}">
-      <input type="checkbox" data-deb="${esc(p)}" ${a.disabled ? 'disabled' : ''}>
-      <span class="avatar" id="debav-${id}" style="background:${avatarColor(p)};flex:0 0 auto">${esc(name.charAt(0).toUpperCase())}</span>
-      <img id="debico-${id}" data-debico="${esc(p)}" data-debav="debav-${id}" src="" alt="" style="width:32px;height:32px;border-radius:8px;display:none;flex:0 0 auto">
-      <span class="grow2" style="min-width:0">
-        <span class="app-name">${esc(name)}</span> ${badge}
-        <span class="app-pkg muted small">${esc(p)}</span>
-        <span class="muted small" style="display:block">${esc(a.desc)}${size ? ' · APK ' + esc(size) : ''}</span>
-      </span>
-    </label>`;
-  }).join('') : '<div class="empty">В этой категории ничего не найдено</div>';
-  const cnt = $('#debloat-count');
-  if (cnt) cnt.textContent = debloatTab === 'recommended'
-    ? 'Рекомендаций: ' + rows.length
-    : 'Приложений: ' + rows.length;
-  debloatTabButtons();
-  loadDebloatIcons();
-}
-function debloatTabButtons() {
-  const rec = $('#debloat-tab-rec'), all = $('#debloat-tab-all');
-  if (rec) rec.classList.toggle('active', debloatTab === 'recommended');
-  if (all) all.classList.toggle('active', debloatTab === 'all');
-}
-async function loadDebloatIcons() {
-  const s = currentSerial();
-  if (!s) return;
-  const token = ++debloatIconToken;
-  const all = $$('#debloat-list [data-debico]');
-  const max = debloatTab === 'all' ? 80 : all.length;
-  const els = all.slice(0, max);
-  let i = 0;
-  const worker = async () => {
-    while (i < els.length && token === debloatIconToken) {
-      const el = els[i++];
-      const pkg = el.dataset.debico;
-      try {
-        let r = await window.api.appsIconPeek(s, pkg).catch(() => null);
-        if (!r || !r.ok || !r.dataUrl) r = await window.api.appsIcon(s, pkg).catch(() => null);
-        if (r && r.ok && r.dataUrl && token === debloatIconToken && el.isConnected) {
-          el.src = r.dataUrl;
-          el.style.display = 'block';
-          const av = document.getElementById(el.dataset.debav);
-          if (av) av.style.display = 'none';
-        }
-      } catch (e) {}
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-}
-async function openDebloat() {
-  const s = currentSerial(); if (!s) return snack('Нет устройства');
-  if (!appsData) await appsLoad();
-  if (!appsData) return;
-  if (!(appsData.user || []).length && !(appsData.system || []).length) return snack('Список приложений пуст');
-  debloatRoles = null;
-  debloatTab = 'recommended';
-  debloatQuery = '';
-  const q = $('#debloat-search'); if (q) q.value = '';
-  snack('Проверяю роли Android…');
-  await loadDebloatRoles();
-  renderDebloat();
-  openDlg('dlg-debloat');
-}
 async function appsLoad() {
   const s = currentSerial(); if (!s) { $('#apps-list').innerHTML = '<div class="empty">Сначала подключите устройство на странице «Подключение».</div>'; return; }
   // имена приложений из кэша подгружаем мгновенно — рисуются сразу (F11)
@@ -7194,7 +6826,7 @@ async function openAppInfo(pkg) {
     <button class="btn btn-tonal btn-sm" data-act="clear" data-tip="Удалить ВСЕ данные приложения: настройки, входы в аккаунты, базы — приложение станет как после установки">Очистить данные</button>
     <button class="btn btn-tonal btn-sm" data-act="forceStop" data-tip="Принудительно закрыть все процессы приложения">Остановить</button>
     <button class="btn btn-tonal btn-sm" data-act="crashes" data-tip="Последние падения и ANR этого приложения: полный стек, время, PID и копирование отчёта">⚠ Сбои (логи)</button>
-    <button class="btn btn-tonal btn-sm" data-act="audit" data-tip="Аудит доступов: опасные разрешения, AppOps, источник установки и предупреждения">🛡 Аудит доступов</button>
+    <button class="btn btn-tonal btn-sm" data-act="audit" data-tip="Разрешения и AppOps: опасные разрешения, источник установки и предупреждения">🛡 Разрешения</button>
     ${dis ? '<button class="btn btn-tonal btn-sm" data-act="restore" data-tip="Вернуть отключённое приложение на место">Восстановить</button>' : ''}
     <button class="btn btn-tonal btn-sm btn-danger-tonal" data-act="uninstall" data-tip="Полностью УДАЛИТЬ приложение с телефона (для всех пользователей)">Удалить приложение</button>
     <button class="btn btn-text btn-sm" data-close="dlg-appinfo">Закрыть</button>`;
@@ -7315,7 +6947,7 @@ async function openAppAudit(pkg) {
   const s = currentSerial();
   if (!s) return snack('Нет устройства');
   auditCtx = { pkg, serial: s, data: null };
-  $('#appaudit-title').textContent = 'Аудит: ' + appDisplay(pkg);
+  $('#appaudit-title').textContent = 'Разрешения: ' + appDisplay(pkg);
   $('#appaudit-sub').textContent = pkg;
   $('#appaudit-summary').innerHTML = '';
   $('#appaudit-warnings').textContent = 'Читаю разрешения и AppOps…';
@@ -7352,7 +6984,7 @@ function renderAppAudit(r) {
 }
 function auditReportText() {
   const r = auditCtx.data; if (!r) return '';
-  const lines = ['ADB Wi-Fi Коннектор — аудит приложения', 'Устройство: ' + auditCtx.serial, 'Пакет: ' + auditCtx.pkg,
+  const lines = ['ADB Wi-Fi Коннектор — разрешения приложения', 'Устройство: ' + auditCtx.serial, 'Пакет: ' + auditCtx.pkg,
     'targetSdk: ' + (r.info.targetSdk || '—'), 'Установщик: ' + (r.info.installer || '—'), 'Версия: ' + (r.info.versionName || '—'), '', 'Предупреждения:'];
   for (const w of r.warnings || []) lines.push('• ' + w);
   lines.push('', 'Разрешения:');

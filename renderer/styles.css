@@ -296,7 +296,6 @@ body.dialog-dragging { user-select: none; }
   cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M5 2.5 L5 19 L9.2 14.8 L12.3 21.2 L15.2 19.8 L12.1 13.5 L18 13.5 Z' fill='%2386a6ff' stroke='%23081014' stroke-width='1.2' stroke-linejoin='round'/></svg>") 5 3, default;
 }
 #fs-list .list-row, #apps-list .list-row { flex-wrap: wrap; }
-#debloat-list .switch-row { padding: 6px 0; }
 .tab { border-bottom: 2px solid transparent; }
 
 /* */

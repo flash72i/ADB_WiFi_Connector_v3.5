@@ -309,7 +309,6 @@ let audioProc = null;        // Python-сервер микрофона теле�
 let mirrorJpegChild = null, mirrorTimer = null, mirrorWatchdog = null;
 let mirrorGen = 0, mirrorRestarts = 0, mirrorLastData = 0, jpegSeq = 0;
 
-const PAIR_HTTP_NOTE = 'removed-in-v2';
 
 function localIpv4() {
   const ifaces = os.networkInterfaces();
@@ -2879,64 +2878,15 @@ $still = @($folder.Items() | Where-Object { $_.Name -eq $leaf }) | Select-Object
   // показывает сам симлинк вместо содержимого («/sdcard не открывается»)
   ipcMain.handle('fs:list', async (_e, serial, dir) => {
     const d = normalizeFsDir(dir);
-    const dirArg = d === '/' ? '/' : d + '/';
-    let r = await adb.shellRun(serial, ['ls', '-lAp', dirArg], { timeout: 15000 });
-    // если stdout пуст — пробуем без -p; stderr с Permission denied при этом
-    // не означает, что весь каталог недоступен: ls может отдать часть файлов.
-    if (!(r.stdout || '').trim()) r = await adb.shellRun(serial, ['ls', '-la', dirArg], { timeout: 15000 });
-    const stderr = String(r.stderr || '').trim();
+    const res = await adb.lsCompat(serial, d, { timeout: 15000 });
+    const stderr = res.error || '';
     const denied = /permission denied/i.test(stderr);
-    const items = [];
-    // toybox ls -l на Android: perms links user group size date name
-    // (колонка links есть почти всегда; старые сборки — без неё; дата: «2024-05-01 10:12», «May 1 10:12» или «05-01 10:12»)
-    const RE = /^([dl\-][rwxsStT\-]{8,})\s+(?:(\d+)\s+)?(\S+)\s+(\S+)\s+(\d+)\s+(\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?|\w{3}\s+\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?|\d{2}-\d{2}\s+\d{1,2}:\d{2})\s+(.+)$/;
-    for (const line of (r.stdout || '').split(/\r?\n/)) {
-      const m = line.trim().match(RE);
-      if (!m) continue;
-      let name = m[7];
-      if (name === '.' || name === '..') continue;
-      const isDir = m[1][0] === 'd' || name.endsWith('/');
-      name = name.replace(/\/+$/, '');
-      // симлинки toybox печатает как «имя -> цель» — оставляем только имя (W1-ревизор)
-      const arrow = name.indexOf(' -> ');
-      if (arrow > 0) name = name.slice(0, arrow);
-      if (!name) continue;
-      items.push({ name, dir: isDir, size: parseInt(m[5], 10) || 0, date: m[6], perms: m[1] });
-    }
-    // каталог вернул текст, но основной парсер не понял НИ ОДНОЙ строки — включаем
-    // терпимый фолбэк-парсер (иначе пользователь видит «Папка пуста» там, где файлы есть — F3)
-    if (!items.length && r.ok && (r.stdout || '').trim()) {
-      for (const line of (r.stdout || '').split(/\r?\n/)) {
-        const t = line.trim();
-        if (!t || /^total/i.test(t)) continue;
-        // имя = всё после последнего времени ЧЧ:ММ; perms — первый токен
-        const m2 = t.match(/^(\S+)\s+.*?\s(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/);
-        if (!m2) continue;
-        let name = m2[3].replace(/\/+$/, '');
-        const arrow = name.indexOf(' -> ');
-        if (arrow > 0) name = name.slice(0, arrow);
-        if (!name || name === '.' || name === '..') continue;
-        // размер: последний чисто-числовой токен перед датой (W2-ревизор: старый mm-regex был мёртвым)
-        const toks = t.split(/\s+/);
-        const tIdx = toks.indexOf(m2[2]);
-        let size = 0;
-        for (let k = tIdx - 1; k > 0; k--) { if (/^\d+$/.test(toks[k])) { size = parseInt(toks[k], 10) || 0; break; } }
-        const perms = (t.match(/^[dlbct\-][rwxsStT\-\.\+]{7,}/) || [''])[0];
-        items.push({ name, dir: perms[0] === 'd', size, date: m2[2], perms });
-      }
-    }
-    items.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
-    // ls возвращает ненулевой код, если не смог прочитать отдельные записи, но
-    // stdout при этом содержит нормальный список. Считаем каталог открытым,
-    // если есть элементы или строка total (пустая папка).
-    const listingOk = r.ok || items.length > 0 || /(^|\n)total\s+\d+/m.test(String(r.stdout || ''));
-    if (!listingOk) logErr('fs:list', serial, d, (stderr || r.error || '').slice(0, 200));
-    const err = listingOk ? null : (denied
+    const err = res.ok ? null : (denied
       ? (d === '/data'
         ? 'Раздел /data защищён Android: без root содержимое недоступно. Это не ошибка.'
         : 'Нет доступа: раздел защищён — нужен root')
-      : (stderr || r.error || 'Не удалось прочитать папку').slice(0, 220));
-    return { ok: listingOk, items, path: d, error: err, denied };
+      : (stderr || 'Не удалось прочитать папку').slice(0, 220));
+    return { ok: res.ok, items: res.items, path: d, error: err, denied };
   });
   ipcMain.handle('fs:pull', async (_e, serial, remote) => {
     const f = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), path.basename(remote)) });
@@ -3073,8 +3023,9 @@ $still = @($folder.Items() | Where-Object { $_.Name -eq $leaf }) | Select-Object
       }
       const isDir = /directory/i.test(out.kind || '') || (out.perms || '')[0] === 'd';
       if (out.ok && isDir) {
-        const cnt = await adb.run(['-s', serial, 'shell', `ls -1A ${q} 2>/dev/null | wc -l`], { timeout: 12000 });
-        out.items = parseInt((cnt.stdout || '0').trim(), 10) || 0;
+        // переносимо: ls -la + парсер (wc/head нет в старом toolbox)
+        const lst = await adb.lsCompat(serial, remotePath, { timeout: 12000 });
+        out.items = lst.ok ? lst.items.length : 0;
         const du = await adb.run(['-s', serial, 'shell', `du -s ${q} 2>/dev/null`], { timeout: 30000 });
         const dkb = parseInt(((du.stdout || '').match(/^(\d+)/) || [])[1] || '0', 10) || 0;
         if (dkb) out.duBytes = dkb * 1024;
@@ -3973,11 +3924,8 @@ const map = {
           const exe = adb.getAdbPath();
           if (!exe) { res.writeHead(503); res.end(); return; }
           const src = adb.shq(remote);
-          // размер файла (toybox stat есть на Android 6+)
-          const sizeOut = await new Promise((resolve) => {
-            const p = require('child_process').spawn(exe, ['-s', serial, 'shell', 'stat -c %s ' + src], { windowsHide: true });
-            let s = ''; p.stdout.on('data', d => s += d); p.on('error', () => resolve(0)); p.on('close', () => resolve(parseInt(s.trim(), 10) || 0));
-          });
+          // размер файла (stat нет в старом toolbox — фолбэк на ls -ld)
+          const sizeOut = await adb.sizeCompat(serial, remote);
           if (!sizeOut) { res.writeHead(404); res.end(); return; }
           const ext = (remote.split('.').pop() || '').toLowerCase();
           const mime = MIME[ext] || 'application/octet-stream';
@@ -4004,8 +3952,8 @@ const map = {
           if (rh) { head['Content-Range'] = 'bytes ' + start + '-' + end + '/' + sizeOut; res.writeHead(206, head); }
           else res.writeHead(200, head);
           if (req.method === 'HEAD') { res.end(); return; }
-          const from = start + 1;
-          const cmd = 'tail -c +' + from + ' ' + src;
+          // tail нет в старом toolbox — используем dd (bs=1) с пропуском от начала
+          const cmd = 'dd if=' + src + ' bs=1 skip=' + start + ' 2>/dev/null';
           const p = require('child_process').spawn(exe, ['-s', serial, 'exec-out', cmd], { windowsHide: true });
           let left = len, ended = false;
           const finish = () => {
@@ -4140,8 +4088,7 @@ const map = {
     // 3) фолбэк: unzip отсутствует на устройстве — распаковываем НА ПК и заливаем папку
     if ((!r.ok || /not found|not recognized/i.test((r.stderr || '') + (r.stdout || ''))) && (ext === 'zip' || ext === 'jar')) {
       sendTask({ kind: 'fs-extract-progress', file: base, stage: 'pc' });
-      const st = await adb.run(['-s', serial, 'shell', `stat -c %s ${q(remote)}`], { timeout: 15000 }).catch(() => null);
-      const size = parseInt((st && st.stdout) || '0', 10) || 0;
+      const size = await adb.sizeCompat(serial, remote, { timeout: 15000 });
       if (size > 300 * 1024 * 1024) return { ok: false, error: 'На устройстве нет unzip, а архив больше 300 МБ — скачайте его и распакуйте на компьютере.' };
       const tmpZip = path.join(os.tmpdir(), 'adbwifi-ext-' + Date.now() + '-' + base.replace(/[^\w.\-]/g, '_'));
       const pulled = await adb.run(['-s', serial, 'pull', remote, tmpZip], { timeout: 600000 });
@@ -4178,8 +4125,8 @@ const map = {
       await run(`rm -rf ${q(dest)}`, 30000).catch(() => {});
       return { ok: false, error: 'Распаковать не удалось' + (msg ? ': ' + msg : '') + '. Если это RAR/7z — на устройстве нет распаковщика, скачайте файл.' };
     }
-    const cnt = await run(`find ${q(dest)} -type f 2>/dev/null | wc -l`, 30000);
-    const files = parseInt((cnt.stdout || '0').trim(), 10) || 0;
+    const cnt = await adb.countCompat(serial, `find ${q(dest)} -type f 2>/dev/null`, { timeout: 30000 });
+    const files = cnt || 0;
     return { ok: true, dest, files, where };
   });
 
@@ -4262,7 +4209,9 @@ const map = {
       const q = adb.shq(remotePath);
       const st = await adb.run(['-s', serial, 'shell', `stat -c '%s|%Y' ${q} 2>/dev/null`], { timeout: 15000 });
       const [sz, mt] = ((st.stdout || '').trim().split('|'));
-      const size = parseInt(sz, 10) || 0;
+      // stat нет в старом toolbox — размер через ls -ld
+      let size = parseInt(sz, 10) || 0;
+      if (!size) size = await adb.sizeCompat(serial, remotePath, { timeout: 15000 });
       if (size > 300 * 1024 * 1024) return { ok: false, reason: 'big', size };
       // БЕЗ уведомлений и БЕЗ записей в логфайл на каждый файл
       const key = serialTag(serial) + '|' + remotePath + '|' + size;
@@ -4465,8 +4414,16 @@ const map = {
     for (let i = 0; i < list.length; i += CH) {
       const chunk = list.slice(i, i + CH);
       const statArgs = chunk.map(([, p]) => adb.shq(p)).join(' ');
-      const st = await adb.run(['-s', serial, 'shell', "stat -c '%n|%s|%Y' " + statArgs], { timeout: 30000 }).catch(() => null);
-      const t = (st && st.stdout) || '';
+      const st = await adb.run(['-s', serial, 'shell', "stat -c '%n|%s|%Y' " + statArgs + " 2>/dev/null"], { timeout: 30000 }).catch(() => null);
+      let t = (st && st.stdout) || '';
+      // stat нет в старом toolbox — размер через ls -ld по одному пути
+      if (!t.trim()) {
+        for (const [, p] of chunk) {
+          const ld = await adb.run(['-s', serial, 'shell', 'ls -ld ' + adb.shq(p)], { timeout: 12000 }).catch(() => null);
+          const it = adb.parseLsLine(((ld && ld.stdout) || '').trim());
+          if (it) t += p + '|' + (it.size || 0) + '|0\n';
+        }
+      }
       for (const line of t.split(/\r?\n/)) {
         const pr = line.trim().split('|');
         if (pr.length < 3) continue;
@@ -4614,20 +4571,42 @@ const map = {
   // поэтому категории («Все фото», «Вся музыка»…) раньше всегда были пустыми.
   // Теперь ищем с -H и по всем реальным хранилищам (внутренняя память + SD-карта).
   async function fsCatRoots(serial) {
-    const roots = [];
+    const internal = []; // внутренняя память — всегда в приоритете
+    const external = []; // SD-карты / флешки
     try {
       const r = await adb.run(['-s', serial, 'shell', 'ls /storage'], { timeout: 10000 });
       for (const line of (r.stdout || '').split(/\r?\n/)) {
         const t = line.trim();
         if (!t) continue;
-        if (t === 'emulated') { if (!roots.includes('/storage/emulated/0')) roots.push('/storage/emulated/0'); continue; }
-        if (t === 'self' || t === 'sdcard0' || t === 'sdcard') continue;
-        if (!/^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$/.test(t)) continue;
-        const p = '/storage/' + t;
-        if (!roots.includes(p)) roots.push(p);
+        if (t === 'self') continue;
+        if (t === 'emulated') {
+          // внутренняя память: стандарт /storage/emulated/0, старые Samsung:
+          // /storage/emulated/legacy → /mnt/shell/emulated/0
+          internal.push('/storage/emulated/0', '/storage/emulated/legacy', '/mnt/shell/emulated/0');
+          continue;
+        }
+        if (t === 'sdcard') continue; // /storage/sdcard — тот же внутренний диск
+        if (t === 'sdcard0' || t === 'extSdCard' || /^UsbDrive/i.test(t) || /^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$/.test(t)) {
+          external.push('/storage/' + t);
+        }
+        // остальные (Private, enc_emulated, knox-emulated…) — не пользовательские хранилища
       }
     } catch (e) {}
-    if (!roots.length) roots.push('/storage/emulated/0');
+    // запасные общие пути (если ls /storage пуст/недоступен)
+    internal.push('/storage/emulated/0', '/storage/emulated/legacy', '/mnt/shell/emulated/0');
+    const all = internal.concat(external);
+    const roots = [];
+    const seen = new Set();
+    for (const p of all) {
+      const norm = String(p || '').replace(/\/+$/, '') || '/';
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      try {
+        const chk = await adb.run(['-s', serial, 'shell', 'ls -d ' + adb.shq(norm) + ' 2>/dev/null'], { timeout: 8000 });
+        if ((chk.stdout || '').trim().length && roots.length < 6) roots.push(norm);
+      } catch (e) {}
+    }
+    if (!roots.length) roots.push('/sdcard');
     return roots;
   }
   ipcMain.handle('fs:search', async (_e, serial, kind, roots) => {
@@ -4636,40 +4615,29 @@ const map = {
     const rootsList = (Array.isArray(roots) && roots.length ? roots : await fsCatRoots(serial)).slice(0, 6);
     const items = [];
     const seen = new Set();
-    let truncated = false;
+    const extSet = new Set(exts);
+    const isMatch = (p) => {
+      const dot = p.lastIndexOf('.');
+      if (dot < 0) return false;
+      return extSet.has(p.slice(dot + 1).toLowerCase());
+    };
     for (const root of rootsList) {
-      const pat = exts.map(e => '-iname "*.' + e + '"').join(' -o ');
-      // -H: обходить симлинк /sdcard. 2>/dev/null: недоступные каталоги — норма, пропускаем.
-      const r = await adb.run(['-s', serial, 'shell', `find -H ${adb.shq(root)} -type f \\( ${pat} \\) 2>/dev/null | head -n 4001`], { timeout: 60000 });
-      for (const line of (r.stdout || '').split(/\r?\n/)) {
-        const p = line.trim();
-        if (!p || p.length < 2 || seen.has(p)) continue;
+      // find -H (новые) → ls -lR (старый toolbox без find). Фильтр по расширению — на ПК.
+      // Лимит списка файлов — большой: расширение фильтруется уже после, чтобы не потерять
+      // фото из-за первых 4000 попавшихся файлов другого типа.
+      const files = await adb.listFilesRecursiveCompat(serial, root, { limit: 200000, timeout: 120000 });
+      for (const p of files) {
+        if (!isMatch(p) || seen.has(p)) continue;
         seen.add(p);
-        if (items.length < 4000) {
-          const name = p.split('/').pop();
-          items.push({ path: p, name, dir: false, size: 0, date: '' });
-        }
-        if (seen.size > 4000) { truncated = true; break; }
+        if (items.length < 4000) items.push({ path: p, name: p.split('/').pop(), dir: false, size: 0, date: '' });
+        if (seen.size > 4000) break;
       }
-      if (truncated) break;
+      if (seen.size > 4000) break;
     }
-    let total = seen.size;
-    if (truncated) {
-      let exact = 0, countOk = true;
-      for (const root of rootsList) {
-        try {
-          const pat = exts.map(e => '-iname "*.' + e + '"').join(' -o ');
-          const cr = await adb.run(['-s', serial, 'shell', `find -H ${adb.shq(root)} -type f \\( ${pat} \\) 2>/dev/null | wc -l`], { timeout: 60000 });
-          const m = String(cr.stdout || '').trim().match(/(\d+)\s*$/);
-          if (m) exact += Number(m[1]); else countOk = false;
-        } catch (e) { countOk = false; }
-      }
-      if (countOk) total = exact;
-    }
-    return { ok: true, items, total, kind, roots: rootsList };
+    return { ok: true, items, total: seen.size, kind, roots: rootsList };
   });
   // Количество файлов каждой категории — для подписей на кнопках «Все фото» и т.д.
-  // Считаем на телефоне (find | wc -l), не тянем сами пути: иначе это были бы мегабайты.
+  // Список файлов берём переносимо (find → ls -lR), подсчёт — на ПК.
   ipcMain.handle('fs:counts', async (_e, serial) => {
     const rootsList = (await fsCatRoots(serial)).slice(0, 6);
     const counts = {};
@@ -4678,19 +4646,18 @@ const map = {
       counts[kind] = 0;
       for (const e of CAT_KINDS[kind]) extToKind.set(String(e).toLowerCase(), kind);
     }
-    const pat = [...extToKind.keys()].map(e => '-iname "*.' + e + '"').join(' -o ');
     const seen = new Set();
     for (const root of rootsList) {
       try {
-      const r = await adb.run(['-s', serial, 'shell', `find -H ${adb.shq(root)} -type f \\( ${pat} \\) 2>/dev/null | head -n 4001`], { timeout: 60000 });
-        for (const line of (r.stdout || '').split(/\r?\n/)) {
-          const p = line.trim();
-          if (!p || seen.has(p)) continue;
+        // find -H (новые) → ls -lR (старый toolbox без find). Подсчёт — на ПК.
+        const files = await adb.listFilesRecursiveCompat(serial, root, { limit: 200000, timeout: 120000 });
+        for (const p of files) {
+          if (seen.has(p)) continue;
+          seen.add(p);
           const m = p.match(/\.([A-Za-z0-9]+)$/);
           if (!m) continue;
           const kind = extToKind.get(m[1].toLowerCase());
           if (!kind) continue;
-          seen.add(p);
           counts[kind]++;
         }
       } catch (e) {}
@@ -4765,16 +4732,21 @@ const map = {
       // собираем список файлов
       for (const p of list) {
         const st = await adb.run(['-s', serial, 'shell', `stat -c '%F' ${adb.shq(p)}`], { timeout: 15000 });
-        const isDir = /directory/i.test(st.stdout || '');
+        let isDir = /directory/i.test(st.stdout || '');
+        if (!isDir) {
+          // stat нет в старом toolbox — тип по ls -ld (первый символ perms)
+          const ld = await adb.run(['-s', serial, 'shell', 'ls -ld ' + adb.shq(p)], { timeout: 15000 });
+          const lt = (ld.stdout || '').trim();
+          isDir = /^d/.test(lt);
+        }
         if (!isDir) {
           entries.push({ remote: p, arcName: path.posix.basename(p.replace(/\\/g, '/')) });
           filesCount++;
         } else {
           const baseName = path.posix.basename(p.replace(/\/+/, ''));
-          const r = await adb.run(['-s', serial, 'shell', `find ${adb.shq(p)} -type f 2>/dev/null | head -n 4000`], { timeout: 60000 });
-          for (const line of (r.stdout || '').split(/\r?\n/)) {
-            const f = line.trim();
-            if (!f) continue;
+          // find (новые) → ls -lR (старый toolbox без find)
+          const files = await adb.listFilesRecursiveCompat(serial, p, { limit: 4000, timeout: 120000 });
+          for (const f of files) {
             const rel = f.startsWith(p) ? f.slice(p.length).replace(/^\/+/, '') : path.posix.basename(f);
             entries.push({ remote: f, arcName: baseName + '/' + rel.replace(/\\/g, '/') });
             filesCount++;
@@ -4821,7 +4793,8 @@ const map = {
     const cap = Math.max(1, parseInt(capMB, 10) || 200) * 1024 * 1024;
     const st = await adb.run(['-s', serial, 'shell', `stat -c '%s|%Y' ${adb.shq(remote)}`], { timeout: 15000 });
     const [szs, mts] = ((st.stdout || '').trim().split('|'));
-    const size = parseInt(szs, 10) || 0;
+    let size = parseInt(szs, 10) || 0;
+    if (!size) size = await adb.sizeCompat(serial, remote, { timeout: 15000 }); // stat нет в старом toolbox
     const key = remote + '|' + size + '|' + (mts || '');
     if (zipBrowseCache && zipBrowseCache.key === key) return { ok: true, z: zipBrowseCache.z, size };
     if (size > cap) return { ok: false, error: 'Архив больше ' + Math.round(cap / 1048576) + ' МБ — скачайте его кнопкой «Скачать»' };
@@ -4943,8 +4916,7 @@ const map = {
   function esc2(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
   ipcMain.handle('fs:docx', async (_e, serial, remote) => {
     try {
-      const st = await adb.run(['-s', serial, 'shell', `stat -c %s ${adb.shq(remote)}`], { timeout: 15000 });
-      const size = parseInt((st.stdout || '0').trim(), 10) || 0;
+      const size = await adb.sizeCompat(serial, remote, { timeout: 15000 });
       if (size > 40 * 1024 * 1024) return { ok: false, error: 'DOCX больше 40 МБ — откройте на компьютере' };
       const tmp = path.join(os.tmpdir(), 'adbwifi-docx-' + Date.now() + '.docx');
       const pr = await adb.run(['-s', serial, 'pull', remote, tmp], { timeout: 120000 });
@@ -6298,9 +6270,8 @@ app.whenReady().then(async () => {
       },
           appsMeta: () => Promise.resolve({ ok: true, meta: {} }),
           fsList: async ({ serial, path: p }) => {
-            const q = adb.shq(p || '/sdcard');
-            const r = await adb.run(['-s', serial, 'shell', 'ls -la ' + q + ' 2>/dev/null'], { timeout: 20000 });
-            return { ok: r.ok, items: (r.stdout || '').split(/\r?\n/).filter(Boolean).map(l => { const m = l.match(/^([d-])[rwxst-]{9}\s+\d+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3}\s+\d+\s+[\d:]{4,5})\s+(.+)$/); return m ? { dir: m[1] === 'd', size: +m[2], name: m[3] } : { dir: false, name: l.replace(/^.*?\s+/, '').trim() }; }) };
+            const lr = await adb.lsCompat(serial, p || '/sdcard', { timeout: 20000 });
+            return { ok: lr.ok, items: lr.items.map(it => ({ dir: it.dir, size: it.size, name: it.name })) };
           },
           fsCat: async ({ serial, path: p, maxMB }) => {
             const res = await new Promise((resolve) => {

@@ -421,9 +421,143 @@ async function setReleased(v) {
 }
 function isReleased() { return released; }
 
+// ---------------------------------------------------------------------------
+// Переносимость со старыми Android (toolbox вместо toybox/busybox):
+// старый toolbox не знает опций ls -A/-p/-1 и утилит stat/wc/head/tail/find.
+// Хелперы дают одинаковый результат на Android 5.x и новых версиях.
+// ---------------------------------------------------------------------------
+
+// Похоже ли, что ls упал из-за неизвестной опции (старый toolbox)?
+function lsOptionError(stdout, stderr) {
+  const s = String(stdout || '') + '\n' + String(stderr || '');
+  return /unknown option/i.test(s) || /aborting/i.test(s) || /requires an argument/i.test(s);
+}
+
+// Признак строки листинга: perms + дата + имя. Возвращает объект или null.
+// Поддерживает и toybox-формат с колонкой links, и старый toolbox без неё,
+// и каталоги БЕЗ колонки размера (drwxrwx--- root sdcard_r 2025-11-18 17:50 DCIM).
+const LS_RE = /^([dlbcps\-][rwxsStT\-\.\+]{8,})\s+(?:(\d+)\s+)?(\S+)\s+(\S+)(?:\s+(\d+))?\s+(\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?|\w{3}\s+\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?|\d{2}-\d{2}\s+\d{1,2}:\d{2})\s+(.+)$/;
+function parseLsLine(line) {
+  const t = String(line || '').trim();
+  if (!t || /^total\s/i.test(t)) return null;
+  const m = t.match(LS_RE);
+  if (!m) return null;
+  let name = m[7].replace(/\/+$/, '');
+  const arrow = name.indexOf(' -> ');
+  if (arrow > 0) name = name.slice(0, arrow);
+  if (!name || name === '.' || name === '..') return null;
+  return {
+    name,
+    dir: m[1][0] === 'd' || /\/$/.test(String(line || '').trim()),
+    size: parseInt(m[5], 10) || 0,
+    date: m[6],
+    perms: m[1],
+    links: m[2] ? parseInt(m[2], 10) : 0,
+    user: m[3],
+    group: m[4]
+  };
+}
+
+// Список каталога с фолбэком для старых toolbox: ls -lAp (новые) → ls -la (старые).
+// Возвращает { ok, items: [...], error }
+async function lsCompat(serial, dir, opts = {}) {
+  const d = String(dir == null ? '/' : dir).trim() || '/';
+  if (!d.startsWith('/')) return { ok: false, items: [], error: 'Некорректный путь' };
+  const dirArg = d === '/' ? '/' : d + '/';
+  let r = await run(['-s', serial, 'shell', 'ls -lAp ' + shq(dirArg)], Object.assign({ timeout: 15000 }, opts));
+  if (!(r.stdout || '').trim() || lsOptionError(r.stdout, r.stderr)) {
+    r = await run(['-s', serial, 'shell', 'ls -la ' + shq(dirArg)], Object.assign({ timeout: 15000 }, opts));
+  }
+  const items = [];
+  for (const line of String(r.stdout || '').split(/\r?\n/)) {
+    const it = parseLsLine(line);
+    if (it) items.push(it);
+  }
+  // Если ls -la тоже не понял (необычный формат) — минимальный парсер: имя = последний токен
+  if (!items.length && (r.stdout || '').trim() && !lsOptionError(r.stdout, r.stderr)) {
+    for (const line of String(r.stdout || '').split(/\r?\n/)) {
+      const t = (line || '').trim();
+      if (!t || /^total\s/i.test(t)) continue;
+      const m = t.match(/^(\S+)\s+.*?\s(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/);
+      if (!m) continue;
+      let name = m[3].replace(/\/+$/, '');
+      const arrow = name.indexOf(' -> ');
+      if (arrow > 0) name = name.slice(0, arrow);
+      if (!name || name === '.' || name === '..') continue;
+      items.push({ name, dir: /\/$/.test(t) || /^d/.test(t), size: 0, date: m[2], perms: (t.match(/^[dlbct\-][rwxsStT\-\.\+]{7,}/) || [''])[0] });
+    }
+  }
+  items.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
+  const listingOk = r.ok || items.length > 0 || /(^|\n)total\s+\d+/m.test(String(r.stdout || ''));
+  return { ok: listingOk, items, error: listingOk ? null : ((r.stderr || r.error || '').slice(0, 200)) };
+}
+
+// Подсчёт количества строк вывода без wc (wc нет в старом toolbox).
+// cmd — строка команды на устройстве (без | wc -l).
+async function countCompat(serial, cmd, opts = {}) {
+  const r = await run(['-s', serial, 'shell', cmd], Object.assign({ timeout: 20000 }, opts));
+  const text = String(r.stdout || '');
+  if (!text.trim()) return 0;
+  return text.split(/\r?\n/).filter(Boolean).length;
+}
+
+// Размер файла без stat (stat -c нет в старом toolbox):
+// stat -c %s → фолбэк ls -ld (размер — из разобранной строки листинга).
+async function sizeCompat(serial, remotePath, opts = {}) {
+  const q = shq(remotePath);
+  const st = await run(['-s', serial, 'shell', 'stat -c %s ' + q], Object.assign({ timeout: 12000 }, opts));
+  const n = parseInt(String(st.stdout || '').trim(), 10);
+  if (n > 0) return n;
+  const ld = await run(['-s', serial, 'shell', 'ls -ld ' + q], Object.assign({ timeout: 12000 }, opts));
+  const it = parseLsLine(String(ld.stdout || '').trim());
+  return it ? it.size : 0;
+}
+
+// Рекурсивный список ФАЙЛОВ под путём:
+// новые Android — find -H … -type f (быстро, с -iname); старые (нет find) — ls -lR,
+// парсим строки «dir:» и длинные строки листинга (по одному файлу в строке, имена с пробелами ок).
+// Возвращает массив путей (без ограничения, limit — максимум элементов).
+async function listFilesRecursiveCompat(serial, root, opts = {}) {
+  const limit = Math.max(1, parseInt(opts.limit, 10) || 100000);
+  const done = [];
+  // 1) find -type f — основной путь (есть на Android 6+ / новых)
+  let okFind = false;
+  try {
+    const fr = await run(['-s', serial, 'shell', 'find -H ' + shq(root) + ' -type f 2>/dev/null'], Object.assign({ timeout: 60000 }, opts));
+    const out = String(fr.stdout || '');
+    // find может отсутствовать («sh: find: not found» — в stderr или тихо с кодом 0):
+    // считаем успехом только если stdout реально содержит пути (/...).
+    const hasPaths = /(^|\n)\//m.test(out);
+    if (hasPaths && !/not found|not recognized/i.test(out + String(fr.stderr || ''))) {
+      okFind = true;
+      for (const line of out.split(/\r?\n/)) {
+        const p = String(line || '').trim();
+        if (p && p.startsWith('/') && p !== root && done.length < limit) done.push(p);
+      }
+    }
+  } catch (e) {}
+  // 2) фолбэк — ls -lR (старый toolbox): строки «каталог:» + длинные строки.
+  if (!okFind) {
+    const lr = await run(['-s', serial, 'shell', 'ls -lR ' + shq(root) + ' 2>/dev/null'], Object.assign({ timeout: 120000 }, opts));
+    let cur = String(root).replace(/\/+$/, '');
+    for (const line of String(lr.stdout || '').split(/\r?\n/)) {
+      const t = String(line || '').trim();
+      if (!t || /^total\s/i.test(t)) continue;
+      const dirM = t.match(/^(.+):$/);
+      if (dirM) { cur = dirM[1].replace(/\/+$/, ''); continue; }
+      const it = parseLsLine(t);
+      if (!it || it.dir || it.name === '.' || it.name === '..') continue;
+      const p = (cur === '/' ? '/' : cur + '/') + it.name;
+      if (done.length < limit) done.push(p);
+    }
+  }
+  return done;
+}
+
 module.exports = {
   setAdbPath, getAdbPath, run, execOut, runSync, killServer, tcpProbe, portRangeScan, portScanFast, version, devices, modelName, connect, disconnect,
   setReleased, isReleased,
   pair, mdnsServices, scanSubnet, shellCmd, shellRun, shq, shellJoin, screenshot, startRecord, pull,
-  installApk, startLogcat, pingDevice
+  installApk, startLogcat, pingDevice,
+  lsCompat, countCompat, sizeCompat, listFilesRecursiveCompat, parseLsLine
 };
