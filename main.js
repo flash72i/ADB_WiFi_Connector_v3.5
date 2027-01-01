@@ -121,8 +121,13 @@ const BASE_DIR = (() => {
 })();
 const IS_INSTALLED = (() => { try { return fs.existsSync(path.join(BASE_DIR, '.installed')); } catch (e) { return false; } })();
 
-// (F16): ВСЕ сохранения — строго в папке с программой: <BASE_DIR>/Сохранения
-const SAVE_DIR = path.join(BASE_DIR, 'Сохранения');
+// Сохранения — в «Документах» пользователя (любое имя учётной записи Windows):
+// C:\Users\<имя>\Documents\ADB Wi-Fi Connector (обычно переведено как «Документы»).
+// Программа ставится в Program Files — туда сохранять файлы пользователя нельзя (и
+// нужны права администратора). Старая папка <BASE_DIR>/Сохранения (F16) переносится
+// автоматически при первом запуске после обновления (см. migrateSaves).
+const LEGACY_SAVE_DIR = path.join(BASE_DIR, 'Сохранения');
+const SAVE_DIR = path.join(app.getPath('documents'), 'ADB Wi-Fi Connector');
 const CAPTURES = path.join(SAVE_DIR, 'Захваты');          // скриншоты/видео по умолчанию
 const CFG_FILE = path.join(SAVE_DIR, 'config.json');
 const HIST_FILE = path.join(SAVE_DIR, 'history.json');
@@ -267,6 +272,7 @@ sounds: true,
   portableCleanupDone: false,
   migrated24: false,    // одноразовая миграция: автовключённые ранее автоподключения выключаем
   migrated25: false,    // одноразовая миграция сохранений в «Сохранения/» (F16)
+  migratedDocs: false,  // одноразовый перенос сохранений в «Документы\ADB Wi-Fi Connector»
   migratedCloseQuit: false // по умолчанию крестик завершает программу, а не прячет в трей
 };
 
@@ -493,7 +499,30 @@ function migrateSaves() {
   }
   config.migrated25 = true; saveConfig();
 }
+// Перенос сохранений из старой папки программы (<BASE_DIR>/Сохранения, F16) в «Документы».
+// Вызывается ДО ensureDirs() и чтения config. Копируем (не перемещаем) — старая папка
+// остаётся как есть; если в Документах уже есть config.json — ничего не делаем.
+function migrateSavesToDocs() {
+  try {
+    if (fs.existsSync(CFG_FILE)) return;
+    if (!fs.existsSync(LEGACY_SAVE_DIR)) return;
+    const copyDir = (src, dst) => {
+      try { fs.mkdirSync(dst, { recursive: true }); } catch (e) {}
+      for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+        const s = path.join(src, ent.name), d = path.join(dst, ent.name);
+        try {
+          if (ent.isDirectory()) copyDir(s, d);
+          else if (!fs.existsSync(d)) fs.copyFileSync(s, d);
+        } catch (e) { logErr('migrateDocs', ent.name, e.message); }
+      }
+    };
+    copyDir(LEGACY_SAVE_DIR, SAVE_DIR);
+  } catch (e) { logErr('migrateDocs', e.message); }
+}
 function loadAll() {
+  // Перенос сохранений из старой папки программы в «Документы\ADB Wi-Fi Connector»
+  // (делается ДО ensureDirs/чтения config, чтобы настройки/история/метки не потерялись).
+  migrateSavesToDocs();
   ensureDirs();
   config = Object.assign({}, DEFAULTS, loadJson(CFG_FILE, {}));
   if (!config.modeInit) {

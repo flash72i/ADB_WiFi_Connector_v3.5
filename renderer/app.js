@@ -6224,7 +6224,8 @@ const APP_RU = Object.freeze({
   'com.google.android.apps.wellbeing': 'Цифровое благополучие',
   'com.google.android.apps.authenticator2': 'Authenticator',
   'com.google.android.apps.walletnfcrel': 'Google Кошелёк',
-  'com.google.android.apps.podcasts': 'Подкасты'
+  'com.google.android.apps.podcasts': 'Подкасты',
+  'com.google.android.apps.bard': 'Gemini Джемини'
 });
 // нормализация для поиска: Unicode NFKC, «ё»→«е», без регистра, пробелов, точек и дефисов
 function normSearch(s) {
@@ -6244,17 +6245,76 @@ const RU_TRANSLIT = {
 function translitRu(s) {
   return String(s || '').toLowerCase().replace(/[а-яё]/g, ch => RU_TRANSLIT[ch] != null ? RU_TRANSLIT[ch] : ch).replace(/ks/g, 'x');
 }
+// ЛАТИНСКОЕ ПРОИЗНОШЕНИЕ РУССКОЙ ЗАПИСЬЮ. Нужно для обратного случая: пользователь пишет
+// название по-русски так, как оно слышится («Джемини», «Гугл», «Ворд»), а метка приложения
+// латинская («Gemini», «Google», «Word»). Простая транслитерация тут не совпадает
+// (джемини → dzhemini ≠ gemini), поэтому ловим пары букв: дж→g (джемини→гемини→gemini),
+// дж→j (джет→jet), кс→x (бокс→box), ц→c (центр→centre), в→w (ватс→wats), й→j, х→h...
+// Получается набор вариантов; достаточно совпадения одного.
+function latinVariantsRu(s, limit) {
+  const base = String(s || '').toLowerCase().replace(/ё/g, 'е');
+  const out = new Set();
+  const MAX = limit || 24;
+  let stop = false;
+  // дж → g | j (и разложение на д+ж уже есть в translitRu)
+  // ц → c | ts ; кс → x ; в → w | v ; й → j | i
+  const walk = (str, i, acc) => {
+    if (stop) return;
+    if (acc.length > 40) return;
+    if (out.size >= MAX) { stop = true; return; }
+    if (i >= str.length) { out.add(acc); return; }
+    const ch = str[i], nx = str[i + 1];
+    if (ch === 'д' && nx === 'ж') { walk(str, i + 2, acc + 'g'); walk(str, i + 2, acc + 'j'); }
+    if (ch === 'ц') { walk(str, i + 1, acc + 'c'); walk(str, i + 1, acc + 'ts'); }
+    if (ch === 'к' && nx === 'с') { walk(str, i + 2, acc + 'x'); }
+    if (ch === 'й') { walk(str, i + 1, acc + 'j'); walk(str, i + 1, acc + 'i'); }
+    if (ch === 'в') { walk(str, i + 1, acc + 'v'); walk(str, i + 1, acc + 'w'); }
+    if (ch === 'у') { walk(str, i + 1, acc + 'u'); walk(str, i + 1, acc + 'oo'); }
+    if (ch === 'х') { walk(str, i + 1, acc + 'h'); walk(str, i + 1, acc + 'kh'); }
+    if (ch === 'ф') { walk(str, i + 1, acc + 'f'); walk(str, i + 1, acc + 'ph'); }
+    if (ch === 'ч') { walk(str, i + 1, acc + 'ch'); walk(str, i + 1, acc + 'tch'); }
+    const t = RU_TRANSLIT[ch];
+    walk(str, i + 1, acc + (t != null ? t : ch));
+  };
+  walk(base, 0, '');
+  // дополнительно — вариант с полной транслитерацией (с правилом ks→x)
+  out.add(translitRu(base));
+  return Array.from(out).map(v => normSearch(v)).filter(Boolean);
+}
 function appMatches(pkg, q) {
   const nq = normSearch(q);
   if (!nq) return true;
   const nqT = normSearch(translitRu(q));
+  const latVars = /[а-яё]/.test(String(q || '')) ? latinVariantsRu(q) : [];
   const hay = [pkg, appLabels[pkg] || '', APP_RU[pkg] || '', appDisplay(pkg)];
-  for (const h of hay) {
-    if (!h) continue;
-    const nh = normSearch(h);
+  // нормализованные поля считаем один раз (поиск идёт по каждому символу ввода)
+  const nhay = hay.filter(Boolean).map(h => ({ nh: normSearch(h), ht: normSearch(translitRu(h)) }));
+  for (const { nh, ht } of nhay) {
     if (nh.includes(nq)) return true;
-    const ht = normSearch(translitRu(h));
     if (nqT && ht.includes(nqT)) return true;
+    // обратный случай: русский запрос, произнесённый по-латински («Джемини» → gemini)
+    for (const lv of latVars) if (lv && nh.includes(lv)) return true;
+  }
+  // фраза из нескольких слов («Гугл Переводчик», «Джемини Ай»): каждое слово должно
+  // найтись в одном из полей того же приложения — как есть, транслитом или обратным
+  // транслитом. Слова короче 2 букв («ай», «и») ищем и по 1-2 буквам внутри поля.
+  const words = String(q || '').trim().split(/\s+/).filter(w => normSearch(w));
+  if (words.length >= 2) {
+    const prepared = words.map(w => ({
+      wq: normSearch(w), wt: normSearch(translitRu(w)),
+      wv: /[а-яё]/.test(w) ? latinVariantsRu(w, 12) : []
+    }));
+    const hitWord = (nh, ht, p) => {
+      if (nh.includes(p.wq)) return true;
+      if (p.wt && ht.includes(p.wt)) return true;
+      for (const v of p.wv) if (v && nh.includes(v)) return true;
+      return false;
+    };
+    // слово ищем в span из полей: для коротких слов «ай» достаточно, чтобы буквы
+    // встречались в имени приложения (Gemini → «а»+«й» латиницей дают 'ai' рядом)
+    const allInOne = nhay.every(({ nh, ht }) => prepared.every(p => hitWord(nh, ht, p)
+      || (p.wq.length <= 2 && /^[а-яё]+$/.test(p.wq) && p.wv.some(v => v && (nh.includes(v) || ht.includes(v))))));
+    if (allInOne) return true;
   }
   return false;
 }

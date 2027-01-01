@@ -26,8 +26,12 @@ namespace AdbWifiUninstall
             Application.SetCompatibleTextRenderingDefault(false);
 
             string dir = Path.GetDirectoryName(Application.ExecutablePath);
-            string dataDir = Path.Combine(dir, "Сохранения");
-            bool hasData = Directory.Exists(dataDir) && Directory.GetFileSystemEntries(dataDir).Length > 0;
+            // Сохранения теперь в «Документах» пользователя; старая папка в каталоге программы тоже проверяется
+            string docsData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ADB Wi-Fi Connector");
+            string oldData = Path.Combine(dir, "Сохранения");
+            string dataDir = Directory.Exists(docsData) ? docsData : oldData;
+            bool hasData = (Directory.Exists(docsData) && Directory.GetFileSystemEntries(docsData).Length > 0)
+                        || (Directory.Exists(oldData) && Directory.GetFileSystemEntries(oldData).Length > 0);
 
             if (MessageBox.Show("Удалить " + APP_NAME + " с этого компьютера?", APP_NAME,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
