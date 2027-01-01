@@ -2603,7 +2603,7 @@ async function apkStartInstall(silent) {
   apkQueue.forEach(f => { f.status = 'wait'; f.msg = ''; f.log = ''; });
   $('#btn-apk2-cancel').classList.remove('hidden');
   apkQRender();
-  window.api.apkInstallBatch(serial, apkQueue.map(f => ({ path: f.path, meta: f.meta }))).then(r => {
+  window.api.apkInstallBatch(serial, apkQueue.map(f => ({ path: f.path, meta: f.meta })), { playmark: apkPlayMarkOn() }).then(r => {
     apkInstalling = false;
     $('#btn-apk2-cancel').classList.add('hidden');
     if (r && Array.isArray(r.results)) r.results.forEach((res, idx) => {
@@ -2626,6 +2626,17 @@ if (apkAutoBox) apkAutoBox.onchange = () => {
   if (apkAutoBox.checked) snack('Автоустановка включена: файлы ставятся сразу после добавления');
 };
 function apkAutoInstallOn() { return !!(apkAutoBox && apkAutoBox.checked); }
+/* метка установщика «Google Play» (обманка для проверки источника) — по умолчанию включена */
+const APK_PLAYMARK_KEY = 'apk-playmark';
+const apkPlayBox = $('#set-apk-playmark');
+let apkPlaySaved = '1';
+try { const _v = localStorage.getItem(APK_PLAYMARK_KEY); if (_v === '0' || _v === '1') apkPlaySaved = _v; } catch (e) {}
+if (apkPlayBox) apkPlayBox.checked = apkPlaySaved === '1';
+if (apkPlayBox) apkPlayBox.onchange = () => {
+  try { localStorage.setItem(APK_PLAYMARK_KEY, apkPlayBox.checked ? '1' : '0'); } catch (e) {}
+  snack(apkPlayBox.checked ? 'Установленные приложения будут помечаться «из Google Play»' : 'Метка «из Google Play» отключена');
+};
+function apkPlayMarkOn() { return !!(apkPlayBox && apkPlayBox.checked); }
 $('#btn-apk2-cancel').onclick = () => window.api.apkInstallCancel();
 
 /* ---------- мини-окно установки (двойной клик по файлу при ассоциации) ---------- */
@@ -6623,6 +6634,7 @@ function openAppCtx(pkg, x, y) {
     '<button class="fs-ctx-item" data-c="crashes">⚠ Показать сбои (логи)</button>' +
     '<button class="fs-ctx-item" data-c="phoneInfo" data-tip="Открыть страницу приложения в настройках ТЕЛЕФОНА">📱 Свойства на телефоне</button>' +
     '<button class="fs-ctx-item" data-c="save">💾 Сохранить приложение…</button>' +
+    '<button class="fs-ctx-item" data-c="playmark" data-tip="Переустановит приложение из его же APK с меткой установщика Google Play (как будто скачано из Плей Маркета). Данные сохраняются.">🏷 Пометить как «из Google Play»</button>' +
     '<button class="fs-ctx-item" data-c="copy">⧉ Копировать имя пакета</button>' +
     '<div class="fs-ctx-sep"></div>' +
     '<button class="fs-ctx-item" data-c="' + (dis ? 'enable' : 'disable') + '">' + (dis ? 'Включить' : 'Отключить') + '</button>' +
@@ -6645,6 +6657,13 @@ async function appCtxRun(pkg, act) {
   if (act === 'copy') return copyText(pkg);
   if (act === 'info') return openAppInfo(pkg);
   if (act === 'crashes') return openCrashLog(pkg);
+  if (act === 'playmark') {
+    const yes = await uiConfirm('Метка «из Google Play»', 'Переустановить «' + appDisplay(pkg) + '» из его APK с меткой установщика Google Play? Данные сохранятся, приложение ненадолго закроется.');
+    if (!yes || !yes.ok) return;
+    snack('Переустанавливаю с меткой «из Google Play»…', 4000);
+    const r = await window.api.appsAction(s, 'playmark', pkg);
+    return snack(r.ok ? ('Готово: ' + appDisplay(pkg) + ' — ' + (r.message || 'помечено «из Google Play»')) : ('Не удалось: ' + ((r.message || r.error || '').slice(0, 200))), 8000);
+  }
   if (act === 'phoneInfo') {
     const r = await window.api.appsAction(s, 'phoneInfo', pkg);
     return snack(r.ok ? 'Открыл страницу «' + appDisplay(pkg) + '» в настройках телефона' : 'Не удалось открыть на телефоне: ' + ((r.message || r.error || '').slice(0, 160) || 'ошибка'));

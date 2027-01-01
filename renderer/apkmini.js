@@ -280,7 +280,9 @@ $('#mini-install').onclick = async () => {
   $('#mini-bar').style.width = '40%';
   miniErrClear();
   $('#mini-status').textContent = 'Передаю и устанавливаю APK — не отключайте телефон…';
-  const r = await window.api.apkInstallBatch(serial, [{ path: currentFile, meta: { package: meta.package } }]);
+  let playmark = true;
+  try { playmark = localStorage.getItem('apk-playmark') !== '0'; } catch (e) {}
+  const r = await window.api.apkInstallBatch(serial, [{ path: currentFile, meta: { package: meta.package } }], { playmark: playmark });
   installing = false;
   $('#mini-bar').style.width = '100%';
   $('#mini-install').disabled = false;

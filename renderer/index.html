@@ -554,6 +554,10 @@
           <span>Устанавливать сразу после добавления <em class="muted small">(автоустановка)</em></span>
           <label class="switch"><input type="checkbox" id="set-apk-autoinstall"><span class="slider"></span></label>
         </label>
+        <label class="switch-row" data-tip="После установки ставить метку установщика Google Play (installerPackageName=com.android.vending) — приложение считает, будто его скачали из Плей Маркета. Помогает, если приложение пишет «установлено из неизвестного источника».">
+          <span>Помечать как установленное из Google Play <em class="muted small">(обманка для проверки источника)</em></span>
+          <label class="switch"><input type="checkbox" id="set-apk-playmark"><span class="slider"></span></label>
+        </label>
         <div id="apk2-drop" class="dropzone tall" style="margin-top:12px">Перетащите APK / XAPK / APKS / APKM / OBB сюда<br><span class="muted small">или</span><br><button class="btn btn-tonal" id="btn-apk2-pick" style="margin-top:8px">Выбрать файлы…</button></div>
         <div class="muted small" id="apk2-summary" style="margin-top:10px">Список пуст — добавьте файлы, и я покажу имена, иконки, версии и пакеты.</div>
         <div id="apk2-list" class="list" style="margin-top:8px"></div>

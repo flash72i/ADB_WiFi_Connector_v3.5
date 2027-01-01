@@ -3145,6 +3145,7 @@ $still = @($folder.Items() | Where-Object { $_.Name -eq $leaf }) | Select-Object
     };
   });
   ipcMain.handle('apps:action', async (_e, serial, action, pkg) => {
+    if (action === 'playmark') return markInstalledFromPlay(serial, pkg);
 const map = {
       disable: ['pm', 'disable-user', '--user', '0', pkg],
       enable: ['pm', 'enable', '--user', '0', pkg],
@@ -3239,35 +3240,130 @@ const map = {
       await adb.run(['-s', serial, 'shell', 'rm', '-f', tmp], { timeout: 15000 }).catch(() => null);
     }
   }
+  // Все части пакета: base.apk + split_config.*.apk (приложения из Google Play /
+  // App Bundle ставятся НАБОРОМ частей). Раньше бралась только первая строка
+  // pm path → сохранялся один base.apk: без сплитов (arm64-код, языки, плотность)
+  // файл на другом телефоне не устанавливался («не поддерживается на этом устройстве»).
+  async function getApkParts(serial, pkg) {
+    const p = await adb.run(['-s', serial, 'shell', 'pm', 'path', pkg], { timeout: 15000 }).catch(() => null);
+    const out = (p && p.stdout) || '';
+    const parts = [];
+    for (const ln of out.split(/\r?\n/)) {
+      const m = ln.match(/^package:(\S+)/);
+      if (m) parts.push(m[1]);
+    }
+    parts.sort((a, b) => {
+      const ba = /(^|\/)base\.apk$/i.test(a) ? 0 : 1, bb = /(^|\/)base\.apk$/i.test(b) ? 0 : 1;
+      if (ba !== bb) return ba - bb;
+      return a.localeCompare(b);
+    });
+    return Array.from(new Set(parts));
+  }
+  // сплит-приложение → один архив .apks: zip из base.apk и всех split_config.*.apk.
+  // Вкладка «Установка APK» ставит такой архив одной сессией (install-multiple).
+  async function pullPartsToApks(serial, parts, dest) {
+    const tmpDir = path.join(os.tmpdir(), 'adbwifi-apks-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+    try {
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const entries = [];
+      for (let i = 0; i < parts.length; i++) {
+        const name = path.posix.basename(parts[i]);
+        const f = path.join(tmpDir, i + '-' + name);
+        const r = await pullApkFile(serial, parts[i], f);
+        if (!r || !r.ok) return { ok: false, error: 'не удалось скопировать ' + name + ': ' + (((r && r.stderr) || '').slice(0, 120) || 'ошибка') };
+        entries.push({ name, data: fs.readFileSync(f), store: true });
+      }
+      fs.writeFileSync(dest, makeZip(entries));
+      return { ok: true, parts: parts.length };
+    } catch (e) { return { ok: false, error: e.message }; }
+    finally { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {} }
+  }
+  // «обманка»: метка установщика = Google Play (installerPackageName=com.android.vending).
+  // pm set-installer на Android 13+ запрещён (SecurityException: сертификат shell не
+  // совпадает с сертификатом Google Play). Поэтому переустанавливаем пакет из его же
+  // APK через pm-сессию с `-i com.android.vending` — метка сохраняется, данные остаются.
+  async function markInstalledFromPlay(serial, pkg) {
+    const parts = await getApkParts(serial, pkg);
+    if (!parts.length) return { ok: false, error: 'APK пакета не видно на устройстве' };
+    const sizes = [];
+    let total = 0;
+    for (const p of parts) {
+      const st = await adb.run(['-s', serial, 'shell', 'stat -c %s ' + adb.shq(p)], { timeout: 15000 }).catch(() => null);
+      const n = parseInt(((st && st.stdout) || '').trim(), 10);
+      if (!(n > 0)) return { ok: false, error: 'не удалось узнать размер части ' + path.posix.basename(p) };
+      sizes.push(n); total += n;
+    }
+    const cr = await adb.run(['-s', serial, 'shell', 'pm install-create -i com.android.vending -r -S ' + total], { timeout: 60000 }).catch(() => null);
+    const crOut = (((cr && cr.stdout) || '') + ' ' + ((cr && cr.stderr) || '')).trim();
+    const id = (crOut.match(/\[(\d+)\]/) || [])[1];
+    if (!id) return { ok: false, error: (crOut || 'не удалось создать сессию установки').slice(0, 200) };
+    let okCommit = false;
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        const nm = path.posix.basename(parts[i]);
+        const wr = await adb.run(['-s', serial, 'shell', 'pm install-write -S ' + sizes[i] + ' ' + id + ' ' + adb.shq(nm) + ' ' + adb.shq(parts[i])], { timeout: 600000 }).catch(() => null);
+        const wOut = (((wr && wr.stdout) || '') + ' ' + ((wr && wr.stderr) || '')).trim();
+        if (!wr || !wr.ok || /failure|error/i.test(wOut)) return { ok: false, error: (wOut || ('ошибка записи ' + nm)).slice(0, 200) };
+      }
+      const cm = await adb.run(['-s', serial, 'shell', 'pm install-commit ' + id], { timeout: 600000 }).catch(() => null);
+      const cmOut = (((cm && cm.stdout) || '') + ' ' + ((cm && cm.stderr) || '')).trim();
+      okCommit = !!cm && cm.ok && /success/i.test(cmOut) && !/failure/i.test(cmOut);
+      if (!okCommit) return { ok: false, error: (cmOut || 'установка не подтверждена').slice(0, 200) };
+    } finally {
+      if (!okCommit) { try { await adb.run(['-s', serial, 'shell', 'pm install-abandon ' + id], { timeout: 30000 }); } catch (e) {} }
+    }
+    const chk = await adb.run(['-s', serial, 'shell', 'dumpsys package ' + pkg], { timeout: 15000 }).catch(() => null);
+    const cur = (((chk && chk.stdout) || '').match(/installerPackageName=(\S+)/) || [])[1] || '';
+    if (cur === 'com.android.vending') return { ok: true, message: 'Помечено как установленное из Google Play' };
+    return { ok: true, message: 'Переустановлено, метка сейчас: ' + (cur || 'нет (прошивка не дала изменить)') };
+  }
   ipcMain.handle('apps:backup', async (_e, serial, pkgs) => {
     const dir = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
     if (dir.canceled) return { ok: false, canceled: true };
     let done = 0;
     for (const pkg of pkgs) {
-      const p = await adb.run(['-s', serial, 'shell', 'pm', 'path', pkg], { timeout: 15000 });
-      const apk = (p.stdout.match(/package:(\S+)/) || [])[1];
-      if (!apk) continue;
-      const dest = path.join(dir.filePaths[0], pkg + '.apk');
-      const r = await pullApkFile(serial, apk, dest);
-      if (r.ok) done++;
+      const parts = await getApkParts(serial, pkg);
+      if (!parts.length) continue;
+      if (parts.length > 1) {
+        const dest = path.join(dir.filePaths[0], pkg + '.apks');
+        const z = await pullPartsToApks(serial, parts, dest);
+        if (z.ok) done++;
+      } else {
+        const dest = path.join(dir.filePaths[0], pkg + '.apk');
+        const r = await pullApkFile(serial, parts[0], dest);
+        if (r.ok) done++;
+      }
     }
     return { ok: done > 0, done, total: pkgs.length, dir: dir.filePaths[0] };
   });
   // сохранить приложение на ПК с ИМЕНЕМ приложения (а не именем пакета)
   ipcMain.handle('apps:saveapk', async (_e, serial, pkg, label) => {
-    const p = await adb.run(['-s', serial, 'shell', 'pm', 'path', pkg], { timeout: 15000 }).catch(() => null);
-    const apk = ((p && p.stdout) || '').match(/package:(\S+)/);
-    if (!apk) return { ok: false, error: 'APK пакета не найден на устройстве' };
+    const parts = await getApkParts(serial, pkg);
+    if (!parts.length) return { ok: false, error: 'APK пакета не найден на устройстве' };
     const d = await adb.run(['-s', serial, 'shell', 'dumpsys', 'package', pkg], { timeout: 15000 }).catch(() => null);
     const vn = (((d && d.stdout) || '').match(/versionName=(\S+)/) || [])[1] || '';
     const base = String(label || pkg).replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim() || pkg;
-    const def = path.join(SAVE_DIR, base + (vn ? ' ' + vn : '') + '.apk');
-    const res = await dialog.showSaveDialog(win, { title: 'Сохранить приложение на ПК', defaultPath: def, filters: [{ name: 'APK', extensions: ['apk'] }] });
+    const split = parts.length > 1;
+    const ext = split ? '.apks' : '.apk';
+    const def = path.join(SAVE_DIR, base + (vn ? ' ' + vn : '') + ext);
+    const res = await dialog.showSaveDialog(win, {
+      title: split ? ('Сохранить приложение на ПК — сплит-набор из ' + parts.length + ' частей') : 'Сохранить приложение на ПК',
+      defaultPath: def,
+      filters: split
+        ? [{ name: 'APK-набор (сплит, .apks)', extensions: ['apks'] }, { name: 'Все файлы', extensions: ['*'] }]
+        : [{ name: 'APK', extensions: ['apk'] }]
+    });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    if (split) {
+      const dest = /\.apks$/i.test(res.filePath) ? res.filePath : res.filePath.replace(/\.apk$/i, '') + '.apks';
+      const z = await pullPartsToApks(serial, parts, dest);
+      if (!z.ok) return { ok: false, error: (z.error || 'не удалось сохранить части').slice(0, 200) };
+      return { ok: true, path: dest, split: true, parts: parts.length };
+    }
     const dest = /\.apk$/i.test(res.filePath) ? res.filePath : res.filePath + '.apk';
-    const r = await pullApkFile(serial, apk[1], dest);
+    const r = await pullApkFile(serial, parts[0], dest);
     if (!r || !r.ok) return { ok: false, error: ((r && r.stderr) || '').slice(0, 200) || 'не удалось скопировать файл' };
-    return { ok: true, path: dest };
+    return { ok: true, path: dest, parts: 1 };
   });
   ipcMain.handle('dev:full', async (_e, serial) => {
     const g = async (args) => { const r = await adb.run(['-s', serial, 'shell', ...args], { timeout: 8000 }); return (r.stdout || '').trim(); };
@@ -4823,8 +4919,11 @@ const map = {
       const nameB = Buffer.from(ent.name.replace(/\\/g, '/'), 'utf8');
       const crc = crc32(ent.data);
       let method = 8, comp = null;
-      try { comp = zlib.deflateRawSync(ent.data, { level: 6 }); } catch (e) { comp = null; }
-      if (!comp || comp.length >= ent.data.length) { method = 0; comp = ent.data; }
+      if (ent.store) { method = 0; comp = ent.data; } // уже сжатые APK не пережимаем — быстрее
+      else {
+        try { comp = zlib.deflateRawSync(ent.data, { level: 6 }); } catch (e) { comp = null; }
+        if (!comp || comp.length >= ent.data.length) { method = 0; comp = ent.data; }
+      }
       const { time, date } = dosDateTime();
       const lh = Buffer.alloc(30);
       lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0, 6);
@@ -5935,9 +6034,10 @@ const map = {
   /* ================= очередь установки APK (новая вкладка) ================= */
   // поддерживает: .apk | .apks/.xapk/.apkm/.apks.zip/.apk.zip (сплиты через install-multiple)
   // | .obb (push в Android/obb) | .aab — честная ошибка (нужен bundletool)
-  ipcMain.handle('apk:installbatch', async (e, serial, files) => {
+  ipcMain.handle('apk:installbatch', async (e, serial, files, opts) => {
     const list = (Array.isArray(files) ? files : []).filter(x => x && typeof x.path === 'string').slice(0, 40);
     if (!list.length) return { ok: false, error: 'Список пуст' };
+    const playmark = !!(opts && opts.playmark);
     installCanceled = false;
     const { spawn: sp } = require('child_process');
     const tmpDir = path.join(os.tmpdir(), 'adbwifi-apk-' + Date.now());
@@ -6042,6 +6142,54 @@ const map = {
         finish({ ok, raw: detail.slice(0, 8000), message: ok ? 'установлено' : (hint || detail.slice(-300) || 'ошибка установки') });
       });
     });
+    // установка с меткой «из Google Play»: pm install-create -i com.android.vending.
+    // pm set-installer на Android 13+ запрещён (сертификат shell не совпадает с Play),
+    // а -i при install-create работает — installerPackageName становится com.android.vending.
+    async function installAsPlay(localParts, downgrade) {
+      const remoteDir = '/data/local/tmp/.adbwc-play-' + Date.now() + '-' + process.pid;
+      let session = '';
+      try {
+        const mk = await adb.run(['-s', serial, 'shell', 'mkdir -p ' + adb.shq(remoteDir)], { timeout: 15000 });
+        if (!mk.ok) return { ok: false, message: 'нет доступа к /data/local/tmp', raw: String((mk.stderr || '') + (mk.stdout || '')).slice(0, 300) };
+        const up = [];
+        let total = 0;
+        for (let i = 0; i < localParts.length; i++) {
+          const nm = path.basename(localParts[i]).replace(/[^\w.\-]/g, '_') || ('part' + i + '.apk');
+          const rp = remoteDir + '/' + nm;
+          const pr = await adb.run(['-s', serial, 'push', localParts[i], rp], { timeout: 600000 });
+          if (!pr.ok) return { ok: false, message: 'не удалось загрузить ' + path.basename(localParts[i]) + ' на телефон', raw: String((pr.stderr || '') + (pr.stdout || '')).slice(0, 300) };
+          let sz = 0;
+          try { sz = fs.statSync(localParts[i]).size; } catch (e) {}
+          if (!(sz > 0)) {
+            const st = await adb.run(['-s', serial, 'shell', 'stat -c %s ' + adb.shq(rp)], { timeout: 15000 }).catch(() => null);
+            sz = parseInt(((st && st.stdout) || '').trim(), 10) || 0;
+          }
+          up.push({ nm, rp, sz });
+          total += sz;
+        }
+        const cr = await adb.run(['-s', serial, 'shell', 'pm install-create -i com.android.vending -r' + (downgrade ? ' -d' : '') + ' -S ' + total], { timeout: 60000 });
+        const crOut = ((cr.stdout || '') + ' ' + (cr.stderr || '')).trim();
+        const sid = (crOut.match(/\[(\d+)\]/) || [])[1];
+        if (!cr.ok || !sid) return { ok: false, message: explainInstall(crOut) || ('не удалось создать сессию установки: ' + (crOut.slice(0, 200) || 'ошибка')), raw: crOut.slice(0, 1000) };
+        session = sid;
+        for (let i = 0; i < up.length; i++) {
+          const it = up[i];
+          const wr = await adb.run(['-s', serial, 'shell', 'pm install-write -S ' + it.sz + ' ' + session + ' ' + adb.shq(it.nm) + ' ' + adb.shq(it.rp)], { timeout: 600000 });
+          const wOut = ((wr.stdout || '') + ' ' + (wr.stderr || '')).trim();
+          if (!wr.ok || /failure|error/i.test(wOut)) return { ok: false, message: explainInstall(wOut) || ('ошибка записи части ' + it.nm + ': ' + (wOut.slice(0, 200) || 'ошибка')), raw: wOut.slice(0, 1000) };
+        }
+        const cm = await adb.run(['-s', serial, 'shell', 'pm install-commit ' + session], { timeout: 600000 });
+        const cmOut = ((cm.stdout || '') + ' ' + (cm.stderr || '')).trim();
+        session = '';
+        const ok = cm.ok && /\bSuccess\b/i.test(cmOut) && !/failure/i.test(cmOut);
+        return { ok, message: ok ? 'установлено' : (explainInstall(cmOut) || cmOut.slice(-300) || 'ошибка установки'), raw: cmOut.slice(0, 2000) };
+      } catch (err) {
+        return { ok: false, message: err.message };
+      } finally {
+        if (session) { try { await adb.run(['-s', serial, 'shell', 'pm install-abandon ' + session], { timeout: 30000 }); } catch (e) {} }
+        try { await adb.run(['-s', serial, 'shell', 'rm -rf ' + adb.shq(remoteDir)], { timeout: 15000 }); } catch (e) {}
+      }
+    }
 
     try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (err) {}
     const results = []; // подробный итог по каждому файлу — UI больше не теряет причину ошибки
@@ -6107,8 +6255,8 @@ const map = {
             // в APKM/XAPK база может называться иначе — ставим всё равно, но предупреждаем в лог
             logErr('installbatch', serial, base, 'base.apk не найден среди сплитов');
           }
-          const r = await runInstall(['-s', serial, 'install-multiple', '-r', ...parts]);
-          if (r.ok) { installed++; results.push({ file: base, ok: true, message: 'установлено' }); send2('done', 'установлено (сплит: ' + parts.length + ' части)'); }
+          const r = playmark ? await installAsPlay(parts, false) : await runInstall(['-s', serial, 'install-multiple', '-r', ...parts]);
+          if (r.ok) { installed++; results.push({ file: base, ok: true, message: playmark ? 'установлено · метка «из Google Play»' : 'установлено' }); send2('done', playmark ? ('установлено (сплит: ' + parts.length + ' части, метка «из Google Play»)') : ('установлено (сплит: ' + parts.length + ' части)')); }
           else {
             failed++;
             results.push({ file: base, ok: false, message: r.message || 'ошибка установки', raw: r.raw || '' });
@@ -6119,13 +6267,13 @@ const map = {
           continue;
         }
         // обычный .apk (и .apk.1/.apk+/.apup — это просто переименованные apk)
-        let r = await runInstall(['-s', serial, 'install', '-r', fp]);
+        let r = playmark ? await installAsPlay([fp], false) : await runInstall(['-s', serial, 'install', '-r', fp]);
         // даунгрейд — предлагаем повтор с -d (частая причина «этот ставится, а этот нет»)
         if (!r.ok && /VERSION_DOWNGRADE/i.test((r.raw || '') + ' ' + (r.message || '')) && !installCanceled) {
           send2('run', 'версия ниже установленной — пробую с разрешением понижения…');
-          r = await runInstall(['-s', serial, 'install', '-r', '-d', fp]);
+          r = playmark ? await installAsPlay([fp], true) : await runInstall(['-s', serial, 'install', '-r', '-d', fp]);
         }
-        if (r.ok) { installed++; results.push({ file: base, ok: true, message: 'установлено' }); send2('done', 'установлено'); }
+        if (r.ok) { installed++; results.push({ file: base, ok: true, message: playmark ? 'установлено · метка «из Google Play»' : 'установлено' }); send2('done', playmark ? 'установлено (метка «из Google Play»)' : 'установлено'); }
         else {
           failed++;
           const msg = (r.message || 'ошибка установки').slice(0, 300);
