@@ -481,6 +481,13 @@ $('#tb-device').onchange = () => {
   }
 };
 
+// значок-папка в шапке: открыть папку «Сохранения» (APK из «Сохранить приложение», снимки и т.п.)
+$('#btn-open-saves').onclick = async () => {
+  const r = await window.api.openSaves().catch(e => ({ ok: false, error: e.message }));
+  if (r && r.ok) snack('Открыта папка: ' + r.path);
+  else snack('Не удалось открыть папку' + (r && r.error ? ': ' + r.error : ''), 6000);
+};
+
 // смена активного устройства ОБЯЗАНА сбрасывать кэш приложений/иконок,
 // иначе в списке остаются иконки и имена от предыдущего телефона.
 function invalidateAppsCache() {
@@ -6045,6 +6052,7 @@ async function appsLoad() {
   if (!(appsData.user || []).length && !(appsData.system || []).length) {
     $('#apps-list').innerHTML = '<div class="empty">Телефон не вернул список приложений (медленная сеть или экран телефона заблокирован). Нажмите ↽ «Обновить» вверху страницы.</div>';
   }
+  fillAppLabels(s); // фоном догружаем настоящие имена из APK — иначе поиск по имени не находит
   // размеры/даты для сортировки — тянем в фоне, потом перерисуем
   const all = Array.from(new Set([...(appsData.user || []), ...(appsData.system || [])]));
   try {
@@ -6055,6 +6063,38 @@ async function appsLoad() {
   if (appsSort === 'inst_desc') loadInstallTimes();
 }
 let installTimesLoading = false;
+// ФОНОВАЯ ДОГРУЗКА ИМЁН ПРИЛОЖЕНИЙ. Метки в кэше есть только у приложений, чьи иконки
+// уже подгружались (видимые строки), поэтому поиск по настоящему имени не находил
+// остальные. Идём порциями: main читает имя из APK (бинарно, ~0.7 с на приложение),
+// сохраняет в labels-*.json; здесь подмешиваем и обновляем видимые подписи.
+let labelsFillRun = 0;
+async function fillAppLabels(s) {
+  if (!s || !appsData) return;
+  const run = ++labelsFillRun;
+  const all = Array.from(new Set([...(appsData.user || []), ...(appsData.system || []), ...(appsData.disabled || [])]));
+  const missing = all.filter(p => !appLabels[p]);
+  if (!missing.length) return;
+  const CH = 24;
+  for (let i = 0; i < missing.length; i += CH) {
+    if (run !== labelsFillRun || currentSerial() !== s) return;
+    let r = null;
+    try { r = await window.api.appsLabelsFill(s, missing.slice(i, i + CH)); } catch (e) { break; }
+    if (!r || !r.ok) break;
+    const got = r.labels || {};
+    const keys = Object.keys(got);
+    if (!keys.length) continue;
+    for (const k of keys) appLabels[k] = got[k];
+    const qv = ($('#apps-search').value || '').trim();
+    if (qv) { appsRender(); continue; } // идёт поиск — перефильтруем с новыми именами
+    // подписи видимых строк обновляем точечно (без перерисовки — не сбрасываем прокрутку)
+    for (const k of keys) {
+      const btn = document.querySelector('#apps-list [data-appinfo="' + (window.CSS && window.CSS.escape ? window.CSS.escape(k) : k) + '"]');
+      if (!btn) continue;
+      const row = btn.closest('.list-row'); if (!row) continue;
+      if (!state.config.showPkgNames) { const nm = row.querySelector('.app-name'); if (nm) nm.textContent = appDisplay(k); }
+    }
+  }
+}
 async function loadInstallTimes() {
   const s = currentSerial(); if (!s || installTimesLoading) return;
   installTimesLoading = true;

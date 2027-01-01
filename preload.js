@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   pickFile: invoke('dialog:pick-file'),   // РІРѕР·РІСЂР°С‰Р°РµС‚ РњРђРЎРЎРР’ РїСѓС‚РµР№ (РјСѓР»СЊС‚Рё-РІС‹Р±РѕСЂ РїРѕРґРґРµСЂР¶РёРІР°РµС‚СЃСЏ)
   pickSave: invoke('dialog:pick-save'),
   showItem: invoke('shell:show-item'),
+  openSaves: invoke('shell:open-saves'),    // открыть папку «Сохранения» в Проводнике
   openExternal: invoke('shell:open-external'),
 
   // adb
@@ -112,7 +113,8 @@ contextBridge.exposeInMainWorld('api', {
   appsSaveApk: invoke('apps:saveapk'),      // СЃРѕС…СЂР°РЅРёС‚СЊ APK РїСЂРёР»РѕР¶РµРЅРёСЏ СЃ РµРіРѕ РёРјРµРЅРµРј
   appsIcon: invoke('apps:icon'),         // в†’ { ok, dataUrl?, label? }
   appsIconPeek: invoke('apps:icon-peek'),   // РёРєРѕРЅРєР° РўРћР›Р¬РљРћ РёР· РєСЌС€Р° (serial, pkg)
-  appsLabels: invoke('apps:labels'),     // РІРµСЃСЊ РёР·РІРµСЃС‚РЅС‹Р№ РєСЌС€ РёРјС‘РЅ { pkg: name }
+  appsLabels: invoke('apps:labels'),
+  appsLabelsFill: invoke('apps:labels-fill'), // массовая догрузка имён из APK (фоново) для поиска по имени     // РІРµСЃСЊ РёР·РІРµСЃС‚РЅС‹Р№ РєСЌС€ РёРјС‘РЅ { pkg: name }
   procsList: invoke('procs:list'),
   devStats: invoke('dev:stats'),            // РћР—РЈ/Р·Р°РіСЂСѓР·РєР° С‚РµР»РµС„РѕРЅР° РґР»СЏ РІРєР»Р°РґРєРё РїСЂРѕС†РµСЃСЃРѕРІ
   procsKill: invoke('procs:kill'),

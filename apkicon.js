@@ -188,11 +188,27 @@ function arscValue(arsc, resId) {
         if (ss <= 0) break;
         if (st === 0x0201) {
           const id = arsc[q + 8];
+          const tflags = arsc[q + 9];                 // FLAG_SPARSE (0x01) / FLAG_OFFSET16 (0x02)
           const entryCount = arsc.readUInt32LE(q + 12);
           const entriesStart = arsc.readUInt32LE(q + 16);
-          if (id === wantedType && wantedEntry < entryCount) {
-            const off = arsc.readUInt32LE(q + sh + wantedEntry * 4);
-            if (off !== 0xffffffff) {
+          if (id === wantedType) {
+            // SPARSE: вместо массива смещений — отсортированные пары (entryIndex ushort, offset ushort);
+            // тип 18 у Gemini (и у ряда современных APK) иначе не читался и имя не находилось.
+            // Пропускаем и конфигурации БЕЗ запрошенной записи — берём все, где она есть.
+            let off = null;
+            if (tflags & 0x01) {
+              const n = arsc.readUInt32LE(q + 12); // pairs = (chunkSize - header - entriesStart)/4
+              const pairs = Math.floor((ss - sh - entriesStart) / 4);
+              for (let k = 0; k < pairs; k++) {
+                const pos = q + sh + k * 4;
+                if (arsc.readUInt16LE(pos) === wantedEntry) { off = arsc.readUInt16LE(pos + 2) * 4; break; }
+              }
+            } else if (wantedEntry < entryCount) {
+              off = (tflags & 0x02) ? arsc.readUInt16LE(q + sh + wantedEntry * 2) * 4
+                                    : arsc.readUInt32LE(q + sh + wantedEntry * 4);
+              if (off === 0xffffffff) off = null;
+            }
+            if (off !== null) {
               const er = q + entriesStart + off;
               const flags = er + 16 <= arsc.length ? arsc.readUInt16LE(er + 2) : 0x0001;
               if (!(flags & 0x0001) && er + 16 <= arsc.length) {

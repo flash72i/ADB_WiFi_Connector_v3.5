@@ -1440,6 +1440,15 @@ if (key === 'autostart') return setAutostart(!!value);
     } catch (e) { return { ok: false, error: e.message }; }
   });
   ipcMain.handle('shell:show-item', async (_e, p) => { shell.showItemInFolder(p); return { ok: true }; });
+  // Открыть папку «Сохранения» (куда пишутся сохранённые APK, снимки экрана, файлы)
+  ipcMain.handle('shell:open-saves', async () => {
+    try {
+      try { fs.mkdirSync(SAVE_DIR, { recursive: true }); } catch (e) {}
+      const err = await shell.openPath(SAVE_DIR);
+      if (err) return { ok: false, error: err, path: SAVE_DIR };
+      return { ok: true, path: SAVE_DIR };
+    } catch (e) { return { ok: false, error: e.message, path: SAVE_DIR }; }
+  });
   ipcMain.handle('shell:open-external', async (_e, u) => {
     const s = String(u || '');
     if (!/^(https?|file):\/\//i.test(s)) return { ok: false, error: 'Протокол ссылки не поддерживается' };
@@ -1591,6 +1600,49 @@ if (key === 'autostart') return setAutostart(!!value);
     const probes = await Promise.all(uniqKnown.slice(0, 20).map(k => adb.tcpProbe(k.host, k.port).then(ok => ok ? k : null)));
     for (const k of probes) {
       if (k && !out.some(o => o.host === k.host && o.port === k.port)) out.push({ host: k.host, port: k.port, label: k.label });
+    }
+    // СВИП ПОРТОВ ПО ЖИВЫМ ХОСТАМ. Телефоны Android 11+ (беспроводная отладка) слушают
+    // СЛУЧАЙНЫЙ TLS-порт 32768–60999, а не 5555, и рекламируют mDNS _adb-tls-connect только
+    // пока ОТКРЫТ экран «Беспроводная отладка» (закрыли/свернули — объявление исчезло, и
+    // `adb mdns services` тоже перестаёт его видеть). На сетях, где multicast/unicast-опрос
+    // не проходит, телефон найти можно только перебором портов. Поэтому после mDNS и истории
+    // для живых хостов из ARP-таблицы (и адресов из истории/избранного) делаем быстрый свип:
+    // portScanFast останавливается на ПЕРВОМ открытом порте — нужного порт находится ~за 2–5 с.
+    const ownIps = new Set();
+    { const ifs = os.networkInterfaces(); for (const k of Object.keys(ifs)) for (const a of ifs[k] || []) if (a.family === 'IPv4' && !a.internal) ownIps.add(a.address); }
+    const haveHost = new Set();
+    for (const o of out) if (o && o.host) haveHost.add(o.host);
+    const sweepHosts = [];
+    const lanIps = [];
+    try {
+      const lanR = await new Promise((resolve) => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+          "$ifs = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | ForEach-Object { $_.InterfaceAlias } | Select-Object -Unique); if (-not $ifs.Count) { $ifs = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { $_.InterfaceAlias }) }; Get-NetNeighbor -InterfaceAlias $ifs -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.State -in 'Reachable','Stale','Delay' -and $_.IPAddress -notmatch '^(224|239|255|127|0|169\\.254)' -and $_.IPAddress -notmatch '\\.255$' -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' } | Select-Object -ExpandProperty IPAddress"],
+          { windowsHide: true, timeout: 8000 }, (err, stdout) => resolve(String(stdout || '')));
+      });
+      for (const l of lanR.split(/\r?\n/)) { const ip = l.trim(); if (/^\d+(\.\d+){3}$/.test(ip)) lanIps.push(ip); }
+    } catch (e) {}
+    for (const ip of [...lanIps, ...uniqKnown.map(k => String(k.host || ''))]) {
+      if (!/^\d+(\.\d+){3}$/.test(ip)) continue;
+      if (ownIps.has(ip) || haveHost.has(ip)) continue;
+      if (sweepHosts.length >= 12) break;              // не сканируем всю подсеть — только живых
+      if (!sweepHosts.includes(ip)) sweepHosts.push(ip);
+    }
+    if (sweepHosts.length) {
+      const deadSweep = new Set();                     // IP, где свип уже отработал без результата
+      await Promise.all(sweepHosts.slice(0, 8).map(async (host) => {
+        if (deadSweep.has(host)) return;
+        // ранний выход: на хосте с открытым adb-портом свип заканчивается за секунды;
+        // на хосте вообще без открытых портов крутит весь диапазон — обрезаем по времени
+        const found = await Promise.race([
+          adb.portScanFast(host).catch(() => []),
+          sleep(16000).then(() => [])
+        ]).catch(() => []);
+        deadSweep.add(host);
+        for (const p of (found || [])) {
+          if (p && !out.some(o => o.host === host && o.port === p)) out.push({ host, port: p, label: 'беспроводная отладка (свип)' });
+        }
+      }));
     }
     // ИМЯ УСТРОЙСТВА в результатах скана — из истории/избранного, из adb devices -l
     // (там есть model:) и по аппаратному серийнику из mDNS-имени вида adb-0123456789abcdef-XXXX.
@@ -3363,7 +3415,9 @@ const map = {
   // удаляется как лишний хлам. Имена приложений — маленький текстовый файл в «Сохранениях»
   // (это не иконки; без него поиск по названиям не работал бы после перезапуска).
   const iconFail = new Set(); // ключ: serial|pkg — чтобы не тянуть заведомо битый APK повторно
-  const serialTag = s => String(s || 'default').replace(/[^a-z0-9._:-]/gi, '_');
+  // ':' в имени файла на Windows — разделитель NTFS-потока: «labels-192.0.2.42:5555.json»
+  // превращался в поток 5555.json у файла labels-192.0.2.42 (0 байт), который labelsAll не видел.
+  const serialTag = s => String(s || 'default').replace(/[^a-z0-9._-]/gi, '_');
   const labelsFile = serial => path.join(SAVE_DIR, 'labels-' + serialTag(serial) + '.json');
   function labelsLoad(serial) { return loadJson(labelsFile(serial), {}); }
   function labelsSave(serial, m) { saveJson(labelsFile(serial), m); }
@@ -3427,6 +3481,51 @@ const map = {
     return base;
   }
   ipcMain.handle('apps:labels', async (_e, serial) => labelsAll(serial)); // мгновенно: всё, что уже известно
+  // МАССОВАЯ ДОГРУЗКА ИМЁН. Метки приложений сохраняются только для тех, чьи иконки
+  // уже подгружались (видимые строки), поэтому поиск по настоящему имени («ТикТок»,
+  // «СберБанк», «DeepSeek»…) не находил остальные приложения. Renderer зовёт этот
+  // обработчик порциями в фоне: читаем имя из APK (манифест + resources.arsc бинарным
+  // exec-out — ~0.7 с на приложение вместо 5–20 с через base64) и сохраняем в labels-*.json.
+  ipcMain.handle('apps:labels-fill', async (_e, serial, pkgs) => {
+    try {
+      const labels = labelsLoad(serial);
+      const want = (Array.isArray(pkgs) ? pkgs : []).filter(p => p && !labels[p]);
+      if (!want.length) return { ok: true, labels: {}, tried: 0 };
+      const paths = await apkPathsAll(serial);
+      const out = {};
+      let idx = 0;
+      const CONC = 4;
+      const worker = async () => {
+        const apkicon = require('./apkicon.js');
+        while (idx < want.length) {
+          const pkg = want[idx++];
+          const apk = paths.get(pkg);
+          if (!apk) continue;
+          try {
+            const mr = await adb.execOut(['-s', serial, 'exec-out', 'unzip -p ' + adb.shq(apk) + ' AndroidManifest.xml'], { timeout: 15000 });
+            if (!mr.ok || !mr.data || mr.data.length < 16) continue;
+            const attrs = apkicon.axmlAppAttrs(mr.data);
+            let lbl = attrs.labelStr || null;
+            if (!lbl && attrs.label) {
+              const ar = await adb.execOut(['-s', serial, 'exec-out', 'unzip -p ' + adb.shq(apk) + ' resources.arsc'], { timeout: 60000 });
+              if (ar.ok && ar.data && ar.data.length > 32) {
+                const s = apkicon.arscResolve(ar.data, attrs.label);
+                lbl = s && !/^@|^res\//.test(s) ? s : null;
+              }
+            }
+            if (lbl) { labels[pkg] = lbl; out[pkg] = lbl; }
+          } catch (e) {}
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONC, want.length) }, worker));
+      if (Object.keys(out).length) {
+        // свежие метки, пришедшие с иконками во время обхода, не затираем
+        const cur = labelsLoad(serial);
+        labelsSave(serial, Object.assign(cur, out));
+      }
+      return { ok: true, labels: out, tried: want.length };
+    } catch (e) { return { ok: false, error: e.message, labels: {} }; }
+  });
   // «Очистить кэш иконок»: память сессии + старая папка на диске (если осталась)
     ipcMain.handle('icons:clear', async () => {
       ICON_MEM.clear(); iconFail.clear();

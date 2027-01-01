@@ -40,6 +40,13 @@ body {
 }
 .tb-left { display: flex; align-items: center; gap: 8px; }
 .tb-center { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
+.tb-folder {
+  -webkit-app-region: no-drag; flex: 0 0 auto; width: 30px; height: 26px;
+  border: 1px solid var(--outline); border-radius: 8px; background: var(--surface-2);
+  color: var(--text); font-size: 14px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.tb-folder:hover { background: var(--surface-3); border-color: var(--outline-strong); }
 .tb-icon { width: 20px; height: 20px; border-radius: 5px; }
 .tb-title { font-weight: 600; letter-spacing: .2px; }
 .tb-badge { font-size: 11px; color: var(--text-2); background: var(--surface-2); border-radius: 8px; padding: 1px 8px; }
