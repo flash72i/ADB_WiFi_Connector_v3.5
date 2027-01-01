@@ -57,6 +57,15 @@ let meta = null;
 let installing = false;
 let devices = [];
 
+/* галочка «Помечать как установленное из Google Play» — та же настройка, что на вкладке
+   «Установка APK» главного окна (ключ localStorage apk-playmark, по умолчанию включена) */
+const miniPlayBox = $('#mini-playmark');
+try { if (miniPlayBox) miniPlayBox.checked = localStorage.getItem('apk-playmark') !== '0'; } catch (e) { if (miniPlayBox) miniPlayBox.checked = true; }
+if (miniPlayBox) miniPlayBox.onchange = () => {
+  try { localStorage.setItem('apk-playmark', miniPlayBox.checked ? '1' : '0'); } catch (e) {}
+  snack(miniPlayBox.checked ? 'Установленные приложения будут помечаться «из Google Play»' : 'Метка «из Google Play» отключена');
+};
+
 /* окно: перетаскивание за заголовок + закрытие */
 // window.close() из sandbox-renderer НЕ работает (жалоба: «кнопка закрыть не закрывает,
 // а крестик вверху закрывает») — закрываем через IPC главного процесса
@@ -280,9 +289,7 @@ $('#mini-install').onclick = async () => {
   $('#mini-bar').style.width = '40%';
   miniErrClear();
   $('#mini-status').textContent = 'Передаю и устанавливаю APK — не отключайте телефон…';
-  let playmark = true;
-  try { playmark = localStorage.getItem('apk-playmark') !== '0'; } catch (e) {}
-  const r = await window.api.apkInstallBatch(serial, [{ path: currentFile, meta: { package: meta.package } }], { playmark: playmark });
+  const r = await window.api.apkInstallBatch(serial, [{ path: currentFile, meta: { package: meta.package } }], { playmark: !!(miniPlayBox && miniPlayBox.checked) });
   installing = false;
   $('#mini-bar').style.width = '100%';
   $('#mini-install').disabled = false;

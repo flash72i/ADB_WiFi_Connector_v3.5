@@ -45,6 +45,11 @@
     <select id="mini-target" class="select" autocomplete="off"></select>
   </label>
 
+  <div class="switch-row" style="margin-top:4px" data-tip="После установки ставить метку установщика Google Play (installerPackageName=com.android.vending) — приложение считает, будто оно скачано из Плей Маркета">
+    <label for="mini-playmark" style="cursor:pointer">Помечать как установленное из Google Play <em class="muted small">(обманка)</em></label>
+    <label class="switch"><input type="checkbox" id="mini-playmark"><span class="slider"></span></label>
+  </div>
+
   <!-- ЯВНЫЙ статус подключения + поиск телефона по сети прямо из этого окна -->
   <div class="row" style="margin-top:10px">
     <span class="dev-status" id="mini-devstatus"><span class="dot off"></span><span id="mini-devtext">Проверяю устройства…</span></span>

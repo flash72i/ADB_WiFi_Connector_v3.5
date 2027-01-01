@@ -6107,6 +6107,15 @@ const map = {
         ['INSTALL_FAILED_CONTAINER_ERROR', 'ошибка доступа к памяти телефона'],
         ['INSTALL_FAILED_INVALID_INSTALL_LOCATION', 'недопустимое место установки (память/SD)']
       ];
+      // «Requires newer sdk version #32 (current version is #29)» — показываем конкретные версии Android
+      if (t.includes('INSTALL_FAILED_OLDER_SDK')) {
+        const sm = t.match(/Requires newer sdk version #(\d+)\s*\(current version is #(\d+)\)/i);
+        if (sm) {
+          const names = { 23: '6.0', 24: '7.0', 25: '7.1', 26: '8.0', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16' };
+          const need = sm[1], cur = sm[2];
+          return 'INSTALL_FAILED_OLDER_SDK — приложению нужен Android новее: требуется API ' + need + (names[need] ? ' (Android ' + names[need] + ')' : '') + ', на телефоне API ' + cur + (names[cur] ? ' (Android ' + names[cur] + ')' : '');
+        }
+      }
       for (const [code, hint] of known) if (t.includes(code)) return code + ' — ' + hint;
       const any = t.match(/INSTALL_[A-Z_]+/);
       if (any) return any[0] + ' — Android отклонил установку, точное пояснение см. в логе';
