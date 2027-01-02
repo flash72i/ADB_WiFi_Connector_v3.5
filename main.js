@@ -463,6 +463,33 @@ function ensureDirs() {
   for (const d of [SAVE_DIR, CAPTURES]) try { fs.mkdirSync(d, { recursive: true }); } catch (e) {}
   // дисковый кэш иконок больше не используется — старую папку убираем как хлам
   try { if (fs.existsSync(ICON_CACHE)) fs.rmSync(ICON_CACHE, { recursive: true, force: true }); } catch (e) {}
+  ensureDocsFolderIcon();
+}
+// Иконка папки «Документы\ADB Wi-Fi Connector» — как у самой программы.
+// desktop.ini с IconResource + атрибуты (папка ReadOnly, desktop.ini скрытый/системный) + уведомление Проводника.
+function ensureDocsFolderIcon() {
+  try {
+    const ico = path.join(__dirname, 'assets', 'icon.ico');
+    if (!fs.existsSync(ico)) return;
+    const ini = path.join(SAVE_DIR, 'desktop.ini');
+    const content = '[.ShellClassInfo]\r\nIconResource=' + ico + ',0\r\n';
+    let cur = null;
+    try { cur = fs.readFileSync(ini, 'utf8'); } catch (e) {}
+    let changed = false;
+    if (cur !== content) {
+      try { fs.writeFileSync(ini, content, 'utf8'); changed = true; } catch (e) {}
+    }
+    const cp = require('child_process');
+    try { cp.execFileSync('attrib.exe', ['+s', '+h', ini], { windowsHide: true }); } catch (e) {}
+    try { cp.execFileSync('attrib.exe', ['+r', SAVE_DIR], { windowsHide: true }); } catch (e) {}
+    if (changed) {
+      try {
+        const ps = 'Add-Type -Namespace Win32 -Name ShIco -MemberDefinition "[DllImport(\'shell32.dll\')] public static extern void SHChangeNotify(int ev, int fl, IntPtr a, IntPtr b);"; ' +
+          '[Win32.ShIco]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)';
+        cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], { windowsHide: true, timeout: 15000 }, () => {});
+      } catch (e) {}
+    }
+  } catch (e) {}
 }
 function loadJson(f, fb) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return fb; } }
 function saveJson(f, v) {
@@ -1371,7 +1398,7 @@ function jpegTick() {
 // тихое восстановление ассоциаций при старте (если владелец их включал).
 // Windows/другие установщики иногда сбрасывают ProgID или оставляют чужой UserChoice —
 // тогда двойной клик по APK открывает не нашу программу.
-const ASSOC_EXTS_START = ['apk', 'aab', 'apks', 'xapk', 'apkm', 'obb', 'apup'];
+const ASSOC_EXTS_START = ['apk', 'aab', 'apks', 'xapk', 'apkm', 'obb', 'apup', 'apk+'];
 const ASSOC_PROGID_START = 'AdbWifiConnectorRu.APKFile';
 async function assocStartupRepair() {
   if (!process.platform.startsWith('win')) return;
@@ -4542,8 +4569,8 @@ const map = {
       if (!st.isFile()) return { ok: false, error: 'Это не файл' };
       if (st.size > 400 * 1024 * 1024) return { ok: false, error: 'Файл больше 400 МБ — слишком большой для разбора', size: st.size };
       const ext = path.extname(filePath).toLowerCase();
-      const apkLike = ext === '.apk' || ext === '.apup' || ext === '.apk+' || /\.apk\.(?:1|\+)$/i.test(filePath);
-      const bundleLike = ['.xapk', '.apkm', '.apks', '.apkv'].includes(ext);
+      const apkLike = ext === '.apk' || ext === '.apup' || /\.apk\.(?:1|\+)$/i.test(filePath);
+      const bundleLike = ['.xapk', '.apkm', '.apks', '.apkv', '.apk+'].includes(ext);
       const buf = fs.readFileSync(filePath);
       let meta = apkLike ? require('./apkicon.js').extractMeta(buf) : (bundleLike ? bundleApkMeta(buf) : null);
       if (!meta && apkLike) meta = bundleApkMeta(buf);
@@ -5655,7 +5682,7 @@ const map = {
      и не сбросишь кэш иконок (ie4uinit); (2) если у расширения есть UserChoice
      (Explorer\FileExts\<ext>\UserChoice — «всегда открывать этим»), Windows использует ЕГО,
      а не наш ProgID — UserChoice мы вправе снять, владелец сам включил тумблер. */
-  const ASSOC_EXTS = ['apk', 'aab', 'apks', 'xapk', 'apkm', 'obb', 'apup'];
+  const ASSOC_EXTS = ['apk', 'aab', 'apks', 'xapk', 'apkm', 'obb', 'apup', 'apk+'];
   const ASSOC_PROGID = 'AdbWifiConnectorRu.APKFile';
   function assocRegArgs(on, exe) {
     const key = 'HKCU\\Software\\Classes\\';
@@ -5755,8 +5782,8 @@ const map = {
   const SHELLEXT_MENU_CLSID = '{DCB629FC-F86F-456F-8E24-98B9B2643A9B}';
   const SHELLEXT_MENU_KEY = 'ApkShellext2';
   const SHELLEXT_INFOTIP_IID = '{00021500-0000-0000-C000-000000000046}';
-  const SHELLEXT_EXTS = ['apk', 'aab', 'xapk', 'apkm', 'apks', 'apkv', 'obb'];
-  const SHELLEXT_FILES = ['ApkShellext2.dll', 'ApkShellext2.dll.config', 'Google.Protobuf.dll', 'libwebp_x64.dll', 'libsharpyuv.dll', 'ru-RU/ApkShellext2.resources.dll'];
+  const SHELLEXT_EXTS = ['apk', 'aab', 'xapk', 'apkm', 'apks', 'apkv', 'obb', 'apk+'];
+  const SHELLEXT_FILES = ['ApkShellext2.dll', 'ApkShellext2.dll.config', 'Google.Protobuf.dll', 'libwebp_x64.dll', 'libsharpyuv.dll', 'ru-RU/ApkShellext2.resources.dll', 'System.Resources.Extensions.dll', 'System.Memory.dll', 'System.Buffers.dll', 'System.Numerics.Vectors.dll', 'System.Runtime.CompilerServices.Unsafe.dll'];
 
   function shellextDir() {
     const base = process.env.LOCALAPPDATA || app.getPath('appData');
@@ -6230,7 +6257,7 @@ const map = {
           else { failed++; const m = 'push не удался: ' + ((pr.stderr || '').slice(0, 120) || 'ошибка'); results.push({ file: base, ok: false, message: m }); send2('fail', m); }
           continue;
         }
-        if (/\.(apks|xapk|apkm)$/i.test(fp) || /\.apks\.zip$|\.apk\.zip$/i.test(fp)) {
+        if (/\.(apks|xapk|apkm|apk\+)$/i.test(fp) || /\.apks\.zip$|\.apk\.zip$/i.test(fp)) {
           // сплит-пакет: достаём все *.apk и ставим одним сеансом install-multiple
           send2('run', 'разбираю сплит-пакет…');
           const buf = fs.readFileSync(fp);

@@ -65,6 +65,7 @@ namespace AdbWifiSetup
                 try { File.WriteAllText(Path.Combine(target, ".installed"), "1"); } catch { }
                 InstallOps.CreateShortcuts(target, true, true);
                 InstallOps.Register(target, false);
+                InstallOps.ApplyFolderIcon(target);
                 string exe = Path.Combine(target, "APP", InstallOps.EXE_NAME);
                 if (File.Exists(exe))
                 {
@@ -97,6 +98,9 @@ namespace AdbWifiSetup
 
         [DllImport("user32.dll")]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("shell32.dll")]
+        public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
         public const int WM_NCLBUTTONDOWN = 0xA1;
         public const int HTCAPTION = 0x2;
@@ -247,6 +251,27 @@ namespace AdbWifiSetup
                 sct.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { targetExe });
                 sct.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { APP_NAME });
                 sct.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+            }
+            catch { }
+        }
+
+        // Иконка папки «Документы\ADB Wi-Fi Connector» — как у программы (desktop.ini).
+        public static void ApplyFolderIcon(string target)
+        {
+            try
+            {
+                string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                string dir = Path.Combine(docs, APP_NAME);
+                Directory.CreateDirectory(dir);
+                string ico = Path.Combine(target, "APP", "resources", "app", "assets", "icon.ico");
+                if (!File.Exists(ico)) return;
+                string ini = Path.Combine(dir, "desktop.ini");
+                string content = "[.ShellClassInfo]\r\nIconResource=" + ico + ",0\r\n";
+                try { if (File.Exists(ini)) File.SetAttributes(ini, FileAttributes.Normal); } catch { }
+                File.WriteAllText(ini, content);
+                try { File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System); } catch { }
+                try { File.SetAttributes(dir, File.GetAttributes(dir) | FileAttributes.ReadOnly); } catch { }
+                try { Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); } catch { }
             }
             catch { }
         }
@@ -1484,6 +1509,7 @@ namespace AdbWifiSetup
                     InstallOps.CreateShortcuts(target, cbDesktop, cbMenu);
                     progressInt = 97; stageInt = 2;
                     InstallOps.Register(target, cbAuto);
+                    InstallOps.ApplyFolderIcon(target);
                     RunIntegration(target, "--install-integration");
                 }
                 else

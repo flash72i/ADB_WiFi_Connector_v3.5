@@ -2532,10 +2532,10 @@ async function apkAddFiles(paths) {
   if (added) {
     snd.play('drop'); snack('Добавлено файлов: ' + added);
     if (apkAutoInstallOn()) setTimeout(() => apkStartInstall(true), 350);
-  } else snack('Подходящих файлов нет (нужны .apk/.apks/.xapk/.apkm/.obb/.aab)');
+  } else snack('Подходящих файлов нет (нужны .apk/.apks/.xapk/.apkm/.apk+/.obb/.aab)');
 }
 async function apkPickFiles() {
-  const files = await window.api.pickFile({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'Android пакеты', extensions: ['apk', 'aab', 'apks', 'xapk', 'apkm', 'obb', 'apup'] }] });
+  const files = await window.api.pickFile({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'Android пакеты', extensions: ['apk', 'aab', 'apks', 'xapk', 'apkm', 'apk+', 'obb', 'apup'] }] });
   if (files && files.length) apkAddFiles(files);
 }
 // стартовая привязка для СТАТИЧЕСКОЙ кнопки из разметки (apkQRender перепривяжет
