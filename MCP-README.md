@@ -93,7 +93,7 @@ Cursor, OpenCode и т.п.) может найти программу по это
 | `adb_raw` | произвольные аргументы adb: `push`, `pull`, `install`, `forward`, `reboot` |
 | `device_settings` | скрытые настройки Android: `op=get/put/list`, `ns=global/secure/system` |
 | `device_input` | ввод на телефоне: `tap`, `swipe`, `text`, `key`, `combo` |
-| `device_screenshot` | снимок экрана ТЕЛЕФОНА в PNG (в «Сохранения\Агент») |
+| `device_screenshot` | снимок экрана ТЕЛЕФОНА в PNG (в «Документы\ADB Wi-Fi Connector\Агент») |
 | `app_action` | `disable`, `enable`, `restore`, `uninstall`, `clear`, `clearCache`, `forceStop`, `run`, `phoneInfo` |
 | `pkg_info` | версия, код, путь APK, даты установки, установлен ли |
 | `find_packages` | поиск пакетов по подстроке |

@@ -40,7 +40,7 @@ tools/                  launcher.c, launcher.rc, patch-icon.js
 - Иконки приложений: три пути в `main.js` — быстрый растр по имени, adaptive-XML через `resources.arsc` с отрисовкой VectorDrawable в SVG, `android:icon` из манифеста; запасной путь — выкачка APK не больше 120 МБ. Разбор — в `apkicon.js` (`axmlAdaptiveRefs`, `vectorToSvg`, `adaptiveSvg`).
 - Режим «Не занимать ADB» должен гасить не только adb-сервер, но и свои scrcpy/adb-процессы: скрытый scrcpy буфера обмена иначе оставляет adb.exe.
 - В мини-окне APK статус «Установлено» читать по выбранному serial, а список устройств не пересобирать без изменения состава — иначе выбор сбрасывается на первое устройство.
-- Пользовательские данные (`Сохранения/`: `config.json`, `history.json`, `favorites.json`, `saved.json`,
+- Пользовательские данные (`Документы\ADB Wi-Fi Connector`: `config.json`, `history.json`, `favorites.json`, `saved.json`,
   `Мои команды.json`, `unlock.json`) в git не попадают никогда.
 
 ## 4. Сборка установщика
@@ -50,9 +50,9 @@ tools/                  launcher.c, launcher.rc, patch-icon.js
 
 Нормальные числа для версии 3.5:
 
-- payload: 209 записей, 134 616 551 байт;
-- финальный EXE: 134 857 727 байт; SHA-256 `93F6DB470B524269A599C8F628A46B28C4DC4F321A90BEF0907A39F1DF77E4CE`;
-- распаковка `/extract`: 191 файл, 327 081 540 байт (~312 МиБ); в `package.json` версия 3.5, нет `Сохранения`.
+- payload: 214 записей, 134 790 288 байт;
+- финальный EXE: 135 032 488 байт; SHA-256 `4D0AC83BAE8CA3B3D81D8DAFC7CF87783BC40FDC0E0A699AF6E563FE2CDCD143`;
+- распаковка `/extract`: 196 файлов, 327 474 955 байт (~312 МиБ); в `package.json` версия 3.5, нет пользовательских данных.
 
 Нужны только `csc.exe` из .NET Framework и `tar.exe` из System32. Inno Setup, NSIS и 7-Zip
 не используются — не устанавливать.

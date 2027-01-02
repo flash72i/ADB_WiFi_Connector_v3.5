@@ -1,7 +1,7 @@
 /* app.js — логика интерфейса (renderer). - файлы: иконки типов, кнопка «назад», свойства файлов, перетаскивание с ПК, загрузка в текущую папку
    - приложения: счётчики, человеческие имена (± пакеты), процессы с описаниями
    - свойства приложения: разрешения колонками, тултипы в стиле приложения, «Очистить кэш», «Удалить приложение»
-   - терминал: команды по производителям, свои команды (Сохранения/), автодополнение
+   - терминал: команды по производителям, свои команды (Мои команды.json в папке сохранений), автодополнение
    - зеркало: вотчдог «данные идут, но кадров нет», быстрый JPEG-режим; журнал = только ошибки (F19) */
 'use strict';
 const $ = (s) => document.querySelector(s);
@@ -335,9 +335,9 @@ async function loadState() {
   }
   if ($('#tb-version')) $('#tb-version').textContent = '';
   if ($('#about-ver')) $('#about-ver').textContent = '';
-  // F16: все сохранения — в «Сохранения/» рядом с программой
+  // сохранения — в папке «ADB Wi-Fi Connector» в «Документах»
   savesDir = state.savesDir || state.capturesDir || '';
-  $('#data-dir-label').textContent = 'Все сохранения хранятся строго в папке с программой: ' + savesDir;
+  $('#data-dir-label').textContent = 'Папка сохранений: ' + savesDir;
   // поля путей adb/scrcpy убраны из настроек — используются встроенный adb и автопоиск scrcpy
   $('#set-autostart').checked = !!state.config.autostart;
   $('#set-close-mode').value = state.config.closeToTray ? 'tray' : 'quit';
@@ -481,7 +481,7 @@ $('#tb-device').onchange = () => {
   }
 };
 
-// значок-папка в шапке: открыть папку «Сохранения» (APK из «Сохранить приложение», снимки и т.п.)
+// значок-папка в шапке: открыть папку сохранений (APK из «Сохранить приложение», снимки и т.п.)
 $('#btn-open-saves').onclick = async () => {
   const r = await window.api.openSaves().catch(e => ({ ok: false, error: e.message }));
   if (r && r.ok) snack('Открыта папка: ' + r.path);
@@ -1989,7 +1989,7 @@ function shellSend() {
 $('#btn-shell-send').onclick = shellSend;
 $('#btn-shell-clear').onclick = () => { $('#shell-view').textContent = ''; };
 
-// все варианты: библиотека по производителям + свои (Сохранения/Мои команды.json) + старые избранные
+// все варианты: библиотека по производителям + свои (Мои команды.json в папке сохранений) + старые избранные
 let customCmds = [];
 function shellCmdOptions() {
   const lib = (window.CMDLIB || []).map(g => ({
@@ -1997,7 +1997,7 @@ function shellCmdOptions() {
     cmds: (g.cmds || []).map(c => ({ name: c.name, cmd: c.cmd, desc: c.desc || '', danger: !!c.danger, custom: false }))
   }));
   if (customCmds.length) {
-    lib.unshift({ group: 'Мои команды (Сохранения)', cmds: customCmds.map(c => ({ name: c.name, cmd: c.cmd, desc: 'Своя команда — хранится в папке «Сохранения»', danger: false, custom: true })) });
+    lib.unshift({ group: 'Мои команды', cmds: customCmds.map(c => ({ name: c.name, cmd: c.cmd, desc: 'Своя команда — хранится в «Мои команды.json» в папке сохранений', danger: false, custom: true })) });
   }
   return lib;
 }
@@ -2024,7 +2024,7 @@ function shellDesc() {
 $('#shell-cmd-select').onchange = () => { shellDesc(); $('#shell-input').value = $('#shell-cmd-select').value; shellAcClose(); };
 $('#shell-cmd-select').onmouseover = shellDesc;
 
-// сохранить свою команду с именем (F16) — файл «Сохранения/Мои команды.json»
+// сохранить свою команду с именем (F16) — файл «Мои команды.json» в папке сохранений
 $('#btn-shell-cmd-save').onclick = async () => {
   const v = $('#shell-input').value.trim();
   if (!v) return snack('Сначала введите команду в поле ниже');
@@ -2034,7 +2034,7 @@ $('#btn-shell-cmd-save').onclick = async () => {
   if (!r.ok) return snack('Не удалось сохранить: ' + (r.error || ''));
   customCmds = r.list;
   renderShellSelect();
-  snack('Сохранено в «Сохранения/Мои команды.json» ★');
+  snack('Сохранено в «Мои команды.json» ★');
 };
 // удалить выбранную свою команду
 $('#btn-shell-cmd-del').onclick = async () => {

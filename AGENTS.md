@@ -84,10 +84,10 @@ ADB_WiFi_Connector_v3.5/
 - Метаданные `APP\ADB-WiFi-Connector-RU.exe` и лаунчера — 2.7.2 (косметика).
   Версия продукта от них не зависит; не гоняться за ними без запроса.
 
-- **Сохранения**: `BASE_DIR` — папка лаунчера (`dirname(process.execPath)`; если она
-  называется `APP`, берётся родительская). Папка `Сохранения` создаётся при каждом
-  старте (`ensureDirs`) рядом с лаунчером: в портативной версии — в папке программы,
-  при установке — в `C:\Program Files\ADB Wi-Fi Connector\Сохранения`. Внутри:
+- **Сохранения**: `SAVE_DIR` — `Документы\ADB Wi-Fi Connector` (`app.getPath('documents')`),
+  создаётся при каждом старте (`ensureDirs`) — одинаково для установленной и портативной версии.
+  Старая папка `<BASE_DIR>\Сохранения` при первом запуске копируется в `Документы\ADB Wi-Fi Connector`
+  (`migrateSavesToDocs`). Внутри:
   `config.json`, `history.json` (до 50 устройств), `favorites.json`, `saved.json`,
   `Мои команды.json`, `unlock.json` (DPAPI-шифр), `Захваты\`, `Агент\`, `labels-*.json`.
 
@@ -102,7 +102,7 @@ ADB_WiFi_Connector_v3.5/
 - Установка: `Program Files\ADB Wi-Fi Connector`, ключ
   `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADBWiFiConnector`,
   ярлыки в `CommonDesktopDirectory` и `CommonPrograms`, автозапуск в `HKCU\...\Run`,
-  `icacls`-грант группе «Пользователи» на папку (запись «Сохранений»),
+  `icacls`-грант группе «Пользователи» на папку установки (запись `app.log`),
   запуск приложения через `explorer.exe` (без наследования elevation).
 - Портативный режим: распаковка в папку рядом с установщиком (по умолчанию).
 - `Uninstaller.exe`: копирует себя в `%TEMP%`, запускает `/cleanup` и удаляет
@@ -169,8 +169,8 @@ $zip = [System.IO.Compression.ZipFile]::Open(
 $zip.Dispose()
 ```
 
-Ожидается 194 записи, 134 092 528 байт (~128 МБ); в корне ZIP — `APP/`, лаунчер, `README-RU.md`,
-`Uninstall.exe`. Никаких `Сохранения/`, `app.log`, `config.json` там быть не должно.
+Ожидается 214 записей, 134 790 288 байт (~129 МБ); в корне ZIP — `APP/`, лаунчер, `README-RU.md`,
+`Uninstall.exe`. Никаких пользовательских данных (папка сохранений, `app.log`, `config.json`) там быть не должно.
 
 ### 6.4. Финальный EXE
 
@@ -210,7 +210,7 @@ Copy-Item "$BIN\SetupTest.exe" $test -Force
 & $test /extract "$env:TEMP\adbwifi-check"
 ```
 
-Ожидается: 194 файла, 325 599 859 байт (~310 МиБ), `APP\resources\app\package.json` с `"version": "3.5"`,
+Ожидается: 196 файлов, 327 474 955 байт (~312 МиБ), `APP\resources\app\package.json` с `"version": "3.5"`,
 `README-RU.md` с заголовком «версия 3.5». После проверки временную папку удалить.
 
 ## 7. Выпуск новой версии (например, 3.1)
@@ -240,7 +240,7 @@ Get-ChildItem -Recurse -File -Include *.js,*.json,*.md,*.cs,*.html |
 Правила жёсткие: репозиторий публичный.
 
 - **Нельзя** коммитить: `C:\Users\<имя>`, реальные serial/IP устройств, e-mail,
-  токены, `app.log`, `Сохранения/`, `config.json`, скриншоты с путями пользователя.
+  токены, `app.log`, данные пользователя (папка сохранений `Документы\ADB Wi-Fi Connector`), `config.json`, скриншоты с путями пользователя.
 - Примеры IP — только документационные: `192.0.2.42:5555` (TEST-NET-1, диапазон `192.0.2.0/24`).
 - Превью установщика обязаны использовать `PreviewSetPaths(...)`; иначе в PNG
   попадёт путь вида `C:\Users\<имя>\Downloads\...`.
@@ -268,8 +268,8 @@ Get-ChildItem -Recurse -File -Include *.js,*.html,*.json,*.md,*.cs,*.txt,*.c,*.r
 - [ ] Окно по центру; X закрывает сразу; лицензия открывается/закрывается.
 - [ ] Иконка в панели задач совпадает с иконкой программы.
 - [ ] Портативный путь по умолчанию — рядом с установщиком.
-- [ ] `/extract` даёт 194 файла / ~310 МБ; версия в `package.json` — 3.5.
-- [ ] В `payload.zip` нет `Сохранения/`, `app.log`, `config.json`.
+- [ ] `/extract` даёт 196 файлов / ~312 МБ; версия в `package.json` — 3.5.
+- [ ] В `payload.zip` нет пользовательских данных (папка сохранений, `app.log`, `config.json`).
 - [ ] Поиск личных данных (раздел 8) ничего не находит.
 - [ ] SHA-256 финального EXE записан в ответ/README.
 
